@@ -97,6 +97,9 @@ print(result.output)
 result = client.send_message("support-bot", "And the tracking number?",
                              conversation_key="slack:U01ABC", wait=True)
 
+# Say where it came from: recorded as the run's origin
+client.send_message("support-bot", "Hi", source="slack")
+
 # Inspect a run
 run = client.get_run(42)
 events = client.get_events(42)
@@ -234,6 +237,32 @@ a launch while the previous one is still working tells the parent to wait.
 LLM tasks carry the model name, not the agent, so agents whose `model` has
 no `provider/` prefix must share one `llm_provider`. Prefix the model
 (`"openai/gpt-4o"`) to mix providers.
+
+### One realm, one definition
+
+Pass `realm` and the list is pushed as that realm's whole definition in one
+call, instead of agent by agent. A push that changes something becomes the
+realm's next version (with a diff the dashboard shows); agents an earlier
+push declared and this one leaves out are archived. `channels` names the
+ways in and the agents each reaches; agents built from one pattern share a
+`family`, and the dashboard folds them.
+
+```python
+groups = [Agent(name=f"fulla-group-{g.id}", system_prompt=g.prompt, family="fulla-group") for g in groups]
+norns.run([fulla, reminder, *groups], realm="fulla",
+          channels={"signal": ["fulla", *[g.name for g in groups]]})
+```
+
+`NornsClient.define(realm, agents, channels=...)` does the same push
+without running a worker.
+
+### What started a run
+
+When a tool handler calls `send_message`, the new run records the run whose
+tool call sent it, so the dashboard can show the whole request as one story.
+Nothing to pass: `norns.current_run_id()` holds the serving run while a
+handler runs, and `send_message` reads it. Pass `origin_run_id` to name
+another run.
 
 ## Docs
 

@@ -13,6 +13,7 @@ import re
 import tempfile
 import uuid
 from collections import OrderedDict
+from contextvars import ContextVar
 from collections.abc import Generator
 from pathlib import Path
 from typing import Any
@@ -212,6 +213,59 @@ def _segment(value: int | str) -> str:
     return quote(text, safe="")
 
 
+_current_run: ContextVar[int | None] = ContextVar("norns_current_run", default=None)
+
+
+def current_run_id() -> int | None:
+    """The run whose tool call this code is serving, or None outside a tool.
+
+    Set for the duration of a tool handler (sync or async). `send_message`
+    reads it, so a run a tool starts records the run that started it.
+    """
+    return _current_run.get()
+
+
+def agent_body(agent: Agent) -> dict:
+    """An Agent as the REST API and the realm definition take it."""
+    model_config = {
+        "checkpoint_policy": agent.checkpoint_policy,
+        "context_strategy": agent.context_strategy,
+        "context_window": agent.context_window,
+        "on_failure": agent.on_failure,
+        "context_policy": agent.context_policy,
+        "max_tokens": agent.max_tokens,
+    }
+    # Policies are only sent when set. The update replaces model_config
+    # whole, so dropping one from the Agent drops it on the server too.
+    if agent.allowed_tools is not None:
+        model_config["tools"] = {"mode": "allowlist", "allowed_tools": list(agent.allowed_tools)}
+    if agent.subagents is not None:
+        model_config["subagents"] = agent.subagents
+    if agent.subagent_conversation is not None:
+        model_config["subagent_conversation"] = agent.subagent_conversation
+    body = {
+        "name": agent.name,
+        "system_prompt": agent.system_prompt,
+        "model": agent.model,
+        "max_steps": agent.max_steps,
+        "model_config": model_config,
+    }
+    if agent.family is not None:
+        body["family"] = agent.family
+    return body
+
+
+def definition_body(agents: list[Agent], channels: dict[str, list[str]] | None = None, name: str | None = None) -> dict:
+    """The body of PUT /api/v1/realms/:realm/definition."""
+    body: dict[str, Any] = {
+        "subagents": [agent_body(a) for a in agents],
+        "channels": [{"name": n, "to": list(to)} for n, to in (channels or {}).items()],
+    }
+    if name is not None:
+        body["name"] = name
+    return body
+
+
 def _scoped_key(api_key: str) -> bool:
     return api_key.startswith(SCOPED_KEY_PREFIX)
 
@@ -300,9 +354,18 @@ class Norns:
         claim_token: str | None = None,
         capabilities: list[str] | None = None,
         shutdown_timeout: float | None = None,
+        realm: str | None = None,
+        channels: dict[str, list[str]] | None = None,
     ):
         """Connect as a worker, register the agent, and handle tasks until
         told to stop.
+
+        With `realm`, the agents are pushed as that realm's whole definition
+        in one call (see `NornsClient.define`): each push that changes
+        something is a new version, and agents an earlier push declared but
+        this one drops are archived. `channels` names the ways in, each to
+        the agents it reaches. Without it, each agent is created or updated
+        on its own, as before.
 
         Auto-creates the agent via REST if it doesn't exist yet.
         This blocks — like a Temporal worker.
@@ -353,6 +416,8 @@ class Norns:
                 "Worker key is scoped (nrnw_): skipping agent registration. "
                 "Register the agent definitions with a tenant key."
             )
+        elif realm is not None:
+            self._push_definition(realm, agents, channels)
         else:
             for a in agents:
                 self._ensure_agent(a)
@@ -425,6 +490,19 @@ class Norns:
         )
         future.result(timeout=10)
 
+    def _push_definition(self, realm: str, agents: list[Agent], channels: dict[str, list[str]] | None):
+        headers = {"Authorization": f"Bearer {self.api_key}"}
+        with httpx.Client(base_url=self.url, headers=headers) as client:
+            resp = client.put(f"/api/v1/realms/{_segment(realm)}/definition", json=definition_body(agents, channels))
+            resp.raise_for_status()
+            data = resp.json()["data"]
+        if data.get("changed"):
+            logger.info(f"Realm '{realm}' is now v{data.get('version')}: {data.get('summary') or 'first version'}")
+        else:
+            logger.info(f"Realm '{realm}' unchanged (v{data.get('version')})")
+        for name in data.get("kept") or []:
+            logger.warning(f"Agent '{name}' was dropped from the definition but has a run under way; kept for now")
+
     def _ensure_agent(self, agent: Agent):
         """Create or update the agent via REST API.
 
@@ -432,30 +510,7 @@ class Norns:
         This ensures code changes (system_prompt, model, etc.) are always picked up.
         """
         headers = {"Authorization": f"Bearer {self.api_key}"}
-        model_config = {
-            "checkpoint_policy": agent.checkpoint_policy,
-            "context_strategy": agent.context_strategy,
-            "context_window": agent.context_window,
-            "on_failure": agent.on_failure,
-            "context_policy": agent.context_policy,
-            "max_tokens": agent.max_tokens,
-        }
-        # Policies are only sent when set. The update replaces model_config
-        # whole, so dropping one from the Agent drops it on the server too.
-        if agent.allowed_tools is not None:
-            model_config["tools"] = {"mode": "allowlist", "allowed_tools": list(agent.allowed_tools)}
-        if agent.subagents is not None:
-            model_config["subagents"] = agent.subagents
-        if agent.subagent_conversation is not None:
-            model_config["subagent_conversation"] = agent.subagent_conversation
-        body = {
-            "name": agent.name,
-            "system_prompt": agent.system_prompt,
-            "status": "idle",
-            "model": agent.model,
-            "max_steps": agent.max_steps,
-            "model_config": model_config,
-        }
+        body = {**agent_body(agent), "status": "idle"}
 
         with httpx.Client(base_url=self.url, headers=headers) as client:
             resp = client.get("/api/v1/agents")
@@ -874,6 +929,9 @@ class Norns:
         if tool is None:
             return {"status": "error", "error": f"Unknown tool: {tool_name}"}
 
+        # The serving run, for current_run_id(). to_thread copies the context,
+        # so sync handlers see it too.
+        token = _current_run.set(task.get("run_id"))
         try:
             # Run the handler — support both sync and async
             if asyncio.iscoroutinefunction(tool.handler):
@@ -888,6 +946,8 @@ class Norns:
             # Failures are not remembered: a retry of something that did not
             # happen should happen.
             return {"status": "error", "error": str(e)}
+        finally:
+            _current_run.reset(token)
 
     def _remember(self, key: str | None, result: dict) -> dict:
         if key:
@@ -916,6 +976,16 @@ class Norns:
                 await ws.send(msg)
             except Exception:
                 break
+
+
+def _origin_refused(resp: httpx.Response) -> bool:
+    if resp.status_code != 422:
+        return False
+    try:
+        error = resp.json().get("error")
+    except ValueError:
+        return False
+    return isinstance(error, dict) and "origin_run_id" in error
 
 
 def _parse_run(data: dict) -> RunResponse:
@@ -1006,6 +1076,8 @@ class NornsClient:
         conversation_key: str | None = None,
         wait: bool = False,
         timeout: float = 30,
+        source: str | None = None,
+        origin_run_id: int | None = None,
     ) -> MessageResult:
         """Send a message to an agent.
 
@@ -1015,6 +1087,11 @@ class NornsClient:
             conversation_key: Optional key for multi-turn conversations.
             wait: If True, poll until the run completes or times out.
             timeout: Seconds to wait when wait=True.
+            source: A short label for where the message came from ("signal",
+                "web"), recorded as the run's origin.
+            origin_run_id: The run that started this one. Defaults to the
+                run whose tool call is sending it, when called from a tool
+                handler; a run in another realm is left off.
 
         Returns:
             MessageResult with run_id, status, and output (if wait=True and completed).
@@ -1023,8 +1100,20 @@ class NornsClient:
         body: dict[str, Any] = {"content": content}
         if conversation_key is not None:
             body["conversation_key"] = conversation_key
+        if source is not None:
+            body["source"] = source
+        implied = origin_run_id is None
+        origin = current_run_id() if implied else origin_run_id
+        if origin is not None:
+            body["origin_run_id"] = origin
 
-        resp = self._request("POST", f"/api/v1/agents/{_segment(agent_id)}/messages", json=body)
+        path = f"/api/v1/agents/{_segment(agent_id)}/messages"
+        resp = self._client.request("POST", path, json=body)
+        if implied and origin is not None and _origin_refused(resp):
+            # The serving run is in another realm: send without it.
+            body.pop("origin_run_id")
+            resp = self._client.request("POST", path, json=body)
+        resp.raise_for_status()
         data = resp.json()
         run_id = data["run_id"]
         status = data.get("status", "accepted")
@@ -1056,6 +1145,31 @@ class NornsClient:
             poll_interval = min(poll_interval * 1.5, 3.0)
 
         raise TimeoutError(f"Run {run_id} did not complete within {timeout}s")
+
+    # --- Realm definitions ---
+
+    def define(
+        self,
+        realm: str,
+        agents: list[Agent],
+        *,
+        channels: dict[str, list[str]] | None = None,
+        name: str | None = None,
+    ) -> dict:
+        """Declare a realm's agents in one call, as its next version.
+
+        Creates or updates every agent in `agents` and archives the ones an
+        earlier definition declared that this one leaves out. `channels`
+        names the ways in, each to the agents it reaches:
+        `{"signal": ["fulla"], "web": ["fulla-public"]}`. A key for all
+        realms creates the realm if `realm` is a new slug (named `name`).
+
+        Returns the server's answer: version, changed, diff, summary, kept
+        and agents.
+        """
+        body = definition_body(_agent_list(agents), channels, name)
+        resp = self._request("PUT", f"/api/v1/realms/{_segment(realm)}/definition", json=body)
+        return resp.json()["data"]
 
     # --- Run Inspection ---
 
