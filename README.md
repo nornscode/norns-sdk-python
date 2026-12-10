@@ -238,11 +238,13 @@ LLM tasks carry the model name, not the agent, so agents whose `model` has
 no `provider/` prefix must share one `llm_provider`. Prefix the model
 (`"openai/gpt-4o"`) to mix providers.
 
-### One realm, one definition
+### One app, one definition
 
-Pass `realm` and the list is pushed as that realm's whole definition in one
-call, instead of agent by agent. A push that changes something becomes the
-realm's next version (with a diff the dashboard shows); agents an earlier
+On the server an app (Fulla, GoodHype) is an **Agent**, and each `Agent`
+here is one of its **subagents**. Pass `realm` (the server Agent's slug; the
+argument keeps its old name) and the list is pushed as that Agent's whole
+definition in one call (`PUT /api/v2/agents/:agent`), instead of one by one.
+A push that changes something becomes the Agent's next version (with a diff the dashboard shows); agents an earlier
 push declared and this one leaves out are archived. `channels` names the
 ways in and the agents each reaches; agents built from one pattern share a
 `family`, and the dashboard folds them.

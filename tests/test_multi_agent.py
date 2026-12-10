@@ -48,10 +48,11 @@ def norns():
     return Norns(BASE_URL, api_key="nrn_test")
 
 
-def test_join_payload_lists_every_agent_and_the_union_of_tools(norns):
+def test_join_payload_registers_the_union_of_tools(norns):
     payload = norns._join_payload(list(team()), "w1")
 
-    assert [a["name"] for a in payload["agents"]] == ["lead", "explore"]
+    # "agents" in a join is the server's agent scope, not this list.
+    assert "agents" not in payload
     # read_file belongs to both and is registered once.
     assert [t["name"] for t in payload["tools"]] == ["read_file", "write_file"]
 
@@ -62,7 +63,7 @@ def test_one_agent_joins_as_before(norns):
 
 
 def test_a_tuple_of_agents_works(norns):
-    assert len(norns._join_payload(team(), "w1")["agents"]) == 2
+    assert len(norns._join_payload(team(), "w1")["tools"]) == 2
 
 
 def test_different_tools_with_one_name_raise_before_connecting(norns, monkeypatch):
@@ -119,7 +120,7 @@ def test_tool_tasks_dispatch_across_every_agents_tools(norns, monkeypatch):
 
         join = fake.sent[0]
         assert join[3] == "phx_join"
-        assert [a["name"] for a in join[4]["agents"]] == ["lead", "explore"]
+        assert [t["name"] for t in join[4]["tools"]] == ["read_file", "write_file"]
 
         norns.shutdown()
         await asyncio.wait_for(run, 2)
@@ -145,11 +146,11 @@ def test_the_same_tool_in_several_agents_is_one_tool():
 
 @respx.mock
 def test_ensure_agent_sends_policies_only_when_set(norns):
-    respx.get(f"{BASE_URL}/api/v1/agents").mock(
+    respx.get(f"{BASE_URL}/api/v2/subagents").mock(
         return_value=httpx.Response(200, json={"data": [{"id": 1, "name": "lead"}]})
     )
-    put = respx.put(f"{BASE_URL}/api/v1/agents/1").mock(return_value=httpx.Response(200, json={"data": {}}))
-    post = respx.post(f"{BASE_URL}/api/v1/agents").mock(
+    put = respx.put(f"{BASE_URL}/api/v2/subagents/1").mock(return_value=httpx.Response(200, json={"data": {}}))
+    post = respx.post(f"{BASE_URL}/api/v2/subagents").mock(
         return_value=httpx.Response(201, json={"data": {"id": 2}})
     )
 

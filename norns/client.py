@@ -196,7 +196,7 @@ class KeyRevoked(Exception):
     connected. Reconnecting with it can never succeed."""
 
 
-# A key issued by POST /api/v1/api_keys with a worker scope. It opens the
+# A key issued by POST /api/v2/keys with a worker scope. It opens the
 # worker socket and nothing else, so a worker holding one must not try the
 # REST API. See docs/gards.md § Scoped Worker Keys in nornscode/norns.
 SCOPED_KEY_PREFIX = "nrnw_"
@@ -226,7 +226,7 @@ def current_run_id() -> int | None:
 
 
 def agent_body(agent: Agent) -> dict:
-    """An Agent as the REST API and the realm definition take it."""
+    """An Agent as the REST API and the agent definition take it (a subagent, in the server's words)."""
     model_config = {
         "checkpoint_policy": agent.checkpoint_policy,
         "context_strategy": agent.context_strategy,
@@ -256,7 +256,7 @@ def agent_body(agent: Agent) -> dict:
 
 
 def definition_body(agents: list[Agent], channels: dict[str, list[str]] | None = None, name: str | None = None) -> dict:
-    """The body of PUT /api/v1/realms/:realm/definition."""
+    """The body of PUT /api/v2/agents/:agent."""
     body: dict[str, Any] = {
         "subagents": [agent_body(a) for a in agents],
         "channels": [{"name": n, "to": list(to)} for n, to in (channels or {}).items()],
@@ -393,7 +393,7 @@ class Norns:
         and returns. Tasks still running at the deadline are dropped; Norns
         re-dispatches them. A second signal exits immediately.
 
-        Pass gard and claim_token (both from POST /api/v1/gards, usually
+        Pass gard and claim_token (both from POST /api/v2/gards, usually
         handed to the worker by the provisioner) to claim a gard: all tool
         dispatch for runs bound to that gard comes to this worker, and only
         to it. A worker without a gard only serves no-gard runs.
@@ -493,13 +493,13 @@ class Norns:
     def _push_definition(self, realm: str, agents: list[Agent], channels: dict[str, list[str]] | None):
         headers = {"Authorization": f"Bearer {self.api_key}"}
         with httpx.Client(base_url=self.url, headers=headers) as client:
-            resp = client.put(f"/api/v1/realms/{_segment(realm)}/definition", json=definition_body(agents, channels))
+            resp = client.put(f"/api/v2/agents/{_segment(realm)}", json=definition_body(agents, channels))
             resp.raise_for_status()
             data = resp.json()["data"]
         if data.get("changed"):
-            logger.info(f"Realm '{realm}' is now v{data.get('version')}: {data.get('summary') or 'first version'}")
+            logger.info(f"Agent '{realm}' is now v{data.get('version')}: {data.get('summary') or 'first version'}")
         else:
-            logger.info(f"Realm '{realm}' unchanged (v{data.get('version')})")
+            logger.info(f"Agent '{realm}' unchanged (v{data.get('version')})")
         for name in data.get("kept") or []:
             logger.warning(f"Agent '{name}' was dropped from the definition but has a run under way; kept for now")
 
@@ -510,21 +510,21 @@ class Norns:
         This ensures code changes (system_prompt, model, etc.) are always picked up.
         """
         headers = {"Authorization": f"Bearer {self.api_key}"}
-        body = {**agent_body(agent), "status": "idle"}
+        body = agent_body(agent)
 
         with httpx.Client(base_url=self.url, headers=headers) as client:
-            resp = client.get("/api/v1/agents")
+            resp = client.get("/api/v2/subagents")
             resp.raise_for_status()
             existing = resp.json().get("data", [])
 
             for a in existing:
                 if a["name"] == agent.name:
-                    resp = client.put(f"/api/v1/agents/{_segment(a['id'])}", json=body)
+                    resp = client.put(f"/api/v2/subagents/{_segment(a['id'])}", json=body)
                     resp.raise_for_status()
                     logger.info(f"Updated agent '{agent.name}' (id={a['id']})")
                     return
 
-            resp = client.post("/api/v1/agents", json=body)
+            resp = client.post("/api/v2/subagents", json=body)
             resp.raise_for_status()
             created = resp.json()["data"]
             logger.info(f"Created agent '{agent.name}' (id={created['id']})")
@@ -610,7 +610,6 @@ class Norns:
             # This worker keeps the history it was last sent per run, so core
             # may send later steps as the change only (see _HistoryCache).
             "features": ["message_cache"],
-            "agents": [a.to_registration() for a in agents],
         }
 
         if self._gard is not None:
@@ -993,7 +992,7 @@ def _parse_run(data: dict) -> RunResponse:
         run_id=data["id"],
         status=data["status"],
         output=data.get("output"),
-        agent_id=data["agent_id"],
+        agent_id=data["subagent_id"],
         conversation_id=data.get("conversation_id"),
         trigger_type=data.get("trigger_type", "message"),
         inserted_at=data["inserted_at"],
@@ -1042,7 +1041,7 @@ class NornsClient:
 
     def list_agents(self) -> list[AgentResponse]:
         """List all agents."""
-        resp = self._request("GET", "/api/v1/agents")
+        resp = self._request("GET", "/api/v2/subagents")
         return [_parse_agent(a) for a in resp.json()["data"]]
 
     def get_agent(self, id_or_name: int | str) -> AgentResponse:
@@ -1051,7 +1050,7 @@ class NornsClient:
         If a string is passed, resolves by listing agents and filtering by name.
         """
         if isinstance(id_or_name, int):
-            resp = self._request("GET", f"/api/v1/agents/{_segment(id_or_name)}")
+            resp = self._request("GET", f"/api/v2/subagents/{_segment(id_or_name)}")
             return _parse_agent(resp.json()["data"])
 
         agents = self.list_agents()
@@ -1107,7 +1106,7 @@ class NornsClient:
         if origin is not None:
             body["origin_run_id"] = origin
 
-        path = f"/api/v1/agents/{_segment(agent_id)}/messages"
+        path = f"/api/v2/subagents/{_segment(agent_id)}/messages"
         resp = self._client.request("POST", path, json=body)
         if implied and origin is not None and _origin_refused(resp):
             # The serving run is in another realm: send without it.
@@ -1168,14 +1167,14 @@ class NornsClient:
         and agents.
         """
         body = definition_body(_agent_list(agents), channels, name)
-        resp = self._request("PUT", f"/api/v1/realms/{_segment(realm)}/definition", json=body)
+        resp = self._request("PUT", f"/api/v2/agents/{_segment(realm)}", json=body)
         return resp.json()["data"]
 
     # --- Run Inspection ---
 
     def get_run(self, run_id: int) -> RunResponse:
         """Get details of a run."""
-        resp = self._request("GET", f"/api/v1/runs/{_segment(run_id)}")
+        resp = self._request("GET", f"/api/v2/runs/{_segment(run_id)}")
         return _parse_run(resp.json()["data"])
 
     def list_runs(
@@ -1201,8 +1200,8 @@ class NornsClient:
         if status is not None:
             params["status"] = status
         if agent_id is not None:
-            params["agent_id"] = agent_id
-        resp = self._request("GET", "/api/v1/runs", params=params)
+            params["subagent_id"] = agent_id
+        resp = self._request("GET", "/api/v2/runs", params=params)
         runs = [_parse_run(r) for r in resp.json()["data"]]
         if status is not None:
             runs = [r for r in runs if r.status == status]
@@ -1224,11 +1223,11 @@ class NornsClient:
                 print(result.waiting_for.question)
                 client.reply(result.run_id, "yes, go ahead")
         """
-        self._request("POST", f"/api/v1/runs/{_segment(run_id)}/reply", json={"answer": answer})
+        self._request("POST", f"/api/v2/runs/{_segment(run_id)}/reply", json={"answer": answer})
 
     def get_events(self, run_id: int) -> list[EventResponse]:
         """Get the event log for a run."""
-        resp = self._request("GET", f"/api/v1/runs/{_segment(run_id)}/events")
+        resp = self._request("GET", f"/api/v2/runs/{_segment(run_id)}/events")
         return [
             EventResponse(
                 id=e["id"],
@@ -1246,11 +1245,11 @@ class NornsClient:
     def list_conversations(self, agent: int | str) -> list[ConversationResponse]:
         """List conversations for an agent."""
         agent_id = self._resolve_agent_id(agent)
-        resp = self._request("GET", f"/api/v1/agents/{_segment(agent_id)}/conversations")
+        resp = self._request("GET", f"/api/v2/subagents/{_segment(agent_id)}/conversations")
         return [
             ConversationResponse(
                 id=c["id"],
-                agent_id=c["agent_id"],
+                agent_id=c["subagent_id"],
                 key=c["key"],
                 message_count=c.get("message_count", 0),
                 token_estimate=c.get("token_estimate", 0),
@@ -1261,11 +1260,11 @@ class NornsClient:
     def get_conversation(self, agent: int | str, key: str) -> ConversationResponse:
         """Get a specific conversation by key."""
         agent_id = self._resolve_agent_id(agent)
-        resp = self._request("GET", f"/api/v1/agents/{_segment(agent_id)}/conversations/{_segment(key)}")
+        resp = self._request("GET", f"/api/v2/subagents/{_segment(agent_id)}/conversations/{_segment(key)}")
         c = resp.json()["data"]
         return ConversationResponse(
             id=c["id"],
-            agent_id=c["agent_id"],
+            agent_id=c["subagent_id"],
             key=c["key"],
             message_count=c.get("message_count", 0),
             token_estimate=c.get("token_estimate", 0),
@@ -1274,7 +1273,7 @@ class NornsClient:
     def delete_conversation(self, agent: int | str, key: str) -> None:
         """Delete a conversation (reset)."""
         agent_id = self._resolve_agent_id(agent)
-        self._request("DELETE", f"/api/v1/agents/{_segment(agent_id)}/conversations/{_segment(key)}")
+        self._request("DELETE", f"/api/v2/subagents/{_segment(agent_id)}/conversations/{_segment(key)}")
 
     # --- Streaming ---
 
@@ -1296,7 +1295,7 @@ class NornsClient:
         body: dict[str, Any] = {"content": content}
         if conversation_key is not None:
             body["conversation_key"] = conversation_key
-        resp = self._request("POST", f"/api/v1/agents/{_segment(agent_id)}/messages", json=body)
+        resp = self._request("POST", f"/api/v2/subagents/{_segment(agent_id)}/messages", json=body)
         run_id = resp.json()["run_id"]
 
         # Stream via WebSocket
