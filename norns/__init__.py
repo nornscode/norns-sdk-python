@@ -8,7 +8,7 @@ except PackageNotFoundError:
     __version__ = "0.0.0.dev0"
 
 from norns.agent import Agent, tool
-from norns.client import GardDestroyed, JoinError, KeyRevoked, Norns, NornsClient
+from norns.client import GardDestroyed, JoinError, KeyRevoked, Norns, NornsClient, current_run_id
 from norns.models import (
     AgentResponse,
     ConversationResponse,
@@ -25,6 +25,7 @@ __all__ = [
     "NornsClient",
     "Agent",
     "tool",
+    "current_run_id",
     "GardDestroyed",
     "JoinError",
     "KeyRevoked",

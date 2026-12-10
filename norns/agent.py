@@ -170,6 +170,10 @@ class Agent:
     # launch a fresh conversation, "per_parent" reuses one per parent
     # conversation. None leaves it to the server.
     subagent_conversation: str | None = None
+    # Agents built from one pattern (one per chat group, say) share a
+    # family, and the dashboard folds them under it. Sent with realm
+    # definitions (Norns.run(realm=...), NornsClient.define).
+    family: str | None = None
 
     def __post_init__(self):
         if self.mode is not None:
