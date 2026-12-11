@@ -144,3 +144,22 @@ def test_run_with_realm_pushes_a_definition_instead_of_each_agent(monkeypatch):
     assert put.called
     assert not listing.called
     assert json.loads(put.calls[0].request.content)["channels"] == [{"name": "signal", "to": ["fulla"]}]
+
+
+def test_role_and_purpose_are_sent_only_when_set():
+    from norns.client import definition_body
+
+    body = definition_body([
+        Agent(name="pls", system_prompt="Manager."),
+        Agent(name="pls-reminder", system_prompt="Reminds.", role="subagent", purpose="Carries one reminder."),
+    ])
+    assert "role" not in body["subagents"][0] and "purpose" not in body["subagents"][0]
+    assert body["subagents"][1]["role"] == "subagent"
+    assert body["subagents"][1]["purpose"] == "Carries one reminder."
+
+
+def test_an_unknown_role_is_refused():
+    import pytest
+
+    with pytest.raises(ValueError, match="role"):
+        Agent(name="x", system_prompt="X.", role="helper")

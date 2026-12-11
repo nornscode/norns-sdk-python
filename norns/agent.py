@@ -174,6 +174,14 @@ class Agent:
     # family, and the dashboard folds them under it. Sent with realm
     # definitions (Norns.run(realm=...), NornsClient.define).
     family: str | None = None
+    # Its place in the Agent's graph, pinned: "entry_point" (a front door
+    # people or channels talk to) or "subagent" (a helper something else
+    # starts). None leaves it to the server, which works it out from
+    # launches and channels, and keeps any role pinned on the dashboard.
+    role: str | None = None
+    # One line on what it is for, shown on the dashboard. None keeps what
+    # the server has.
+    purpose: str | None = None
 
     def __post_init__(self):
         if self.mode is not None:
@@ -182,6 +190,10 @@ class Agent:
                 "Start a conversation by sending a message with a conversation_key.",
                 DeprecationWarning,
                 stacklevel=3,
+            )
+        if self.role not in (None, *ROLES):
+            raise ValueError(
+                f"Agent '{self.name}': role must be one of {', '.join(ROLES)}, got {self.role!r}"
             )
         if self.subagent_conversation not in (None, *SUBAGENT_CONVERSATIONS):
             raise ValueError(
@@ -219,3 +231,4 @@ class Agent:
 
 
 SUBAGENT_CONVERSATIONS = ("per_launch", "per_parent")
+ROLES = ("entry_point", "subagent")

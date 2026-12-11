@@ -252,6 +252,10 @@ def agent_body(agent: Agent) -> dict:
     }
     if agent.family is not None:
         body["family"] = agent.family
+    if agent.role is not None:
+        body["role"] = agent.role
+    if agent.purpose is not None:
+        body["purpose"] = agent.purpose
     return body
 
 
