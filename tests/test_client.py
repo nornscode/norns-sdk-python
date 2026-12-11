@@ -25,7 +25,7 @@ def client():
 
 @respx.mock
 def test_auth_header(client):
-    route = respx.get(f"{BASE_URL}/api/v1/agents").mock(
+    route = respx.get(f"{BASE_URL}/api/v2/subagents").mock(
         return_value=httpx.Response(200, json={"data": []})
     )
     client.list_agents()
@@ -37,7 +37,7 @@ def test_auth_header(client):
 
 @respx.mock
 def test_list_agents(client):
-    respx.get(f"{BASE_URL}/api/v1/agents").mock(
+    respx.get(f"{BASE_URL}/api/v2/subagents").mock(
         return_value=httpx.Response(200, json={"data": [
             {"id": 1, "name": "bot-1", "status": "active", "model": "claude-sonnet-5",
              "mode": "task", "system_prompt": "You help.", "max_steps": 50},
@@ -54,7 +54,7 @@ def test_list_agents(client):
 
 @respx.mock
 def test_get_agent_by_id(client):
-    respx.get(f"{BASE_URL}/api/v1/agents/1").mock(
+    respx.get(f"{BASE_URL}/api/v2/subagents/1").mock(
         return_value=httpx.Response(200, json={"data": {
             "id": 1, "name": "bot-1", "status": "active", "model": "claude-sonnet-5",
             "mode": "task", "system_prompt": "You help.", "max_steps": 50,
@@ -67,7 +67,7 @@ def test_get_agent_by_id(client):
 
 @respx.mock
 def test_get_agent_by_name(client):
-    respx.get(f"{BASE_URL}/api/v1/agents").mock(
+    respx.get(f"{BASE_URL}/api/v2/subagents").mock(
         return_value=httpx.Response(200, json={"data": [
             {"id": 1, "name": "bot-1", "status": "active", "model": "claude-sonnet-5",
              "mode": "task", "system_prompt": "", "max_steps": 50},
@@ -81,7 +81,7 @@ def test_get_agent_by_name(client):
 
 @respx.mock
 def test_get_agent_by_name_not_found(client):
-    respx.get(f"{BASE_URL}/api/v1/agents").mock(
+    respx.get(f"{BASE_URL}/api/v2/subagents").mock(
         return_value=httpx.Response(200, json={"data": []})
     )
     with pytest.raises(ValueError, match="Agent not found"):
@@ -93,13 +93,13 @@ def test_get_agent_by_name_not_found(client):
 
 @respx.mock
 def test_send_message_fire_and_forget(client):
-    respx.get(f"{BASE_URL}/api/v1/agents").mock(
+    respx.get(f"{BASE_URL}/api/v2/subagents").mock(
         return_value=httpx.Response(200, json={"data": [
             {"id": 1, "name": "bot", "status": "active", "model": "m", "mode": "task",
              "system_prompt": "", "max_steps": 50},
         ]})
     )
-    route = respx.post(f"{BASE_URL}/api/v1/agents/1/messages").mock(
+    route = respx.post(f"{BASE_URL}/api/v2/subagents/1/messages").mock(
         return_value=httpx.Response(202, json={"run_id": 42, "status": "accepted"})
     )
 
@@ -116,7 +116,7 @@ def test_send_message_fire_and_forget(client):
 
 @respx.mock
 def test_send_message_with_conversation_key(client):
-    respx.post(f"{BASE_URL}/api/v1/agents/1/messages").mock(
+    respx.post(f"{BASE_URL}/api/v2/subagents/1/messages").mock(
         return_value=httpx.Response(202, json={"run_id": 43, "status": "accepted"})
     )
     result = client.send_message(1, "Hi", conversation_key="slack:U01")
@@ -125,13 +125,13 @@ def test_send_message_with_conversation_key(client):
 
 @respx.mock
 def test_send_message_wait(client):
-    respx.post(f"{BASE_URL}/api/v1/agents/1/messages").mock(
+    respx.post(f"{BASE_URL}/api/v2/subagents/1/messages").mock(
         return_value=httpx.Response(202, json={"run_id": 42, "status": "accepted"})
     )
-    respx.get(f"{BASE_URL}/api/v1/runs/42").mock(
+    respx.get(f"{BASE_URL}/api/v2/runs/42").mock(
         return_value=httpx.Response(200, json={"data": {
             "id": 42, "status": "completed", "output": "Here's your answer",
-            "agent_id": 1, "conversation_id": 1, "trigger_type": "message",
+            "subagent_id": 1, "conversation_id": 1, "trigger_type": "message",
             "inserted_at": "2025-01-01T00:00:00Z",
         }})
     )
@@ -143,13 +143,13 @@ def test_send_message_wait(client):
 
 @respx.mock
 def test_send_message_wait_timeout(client):
-    respx.post(f"{BASE_URL}/api/v1/agents/1/messages").mock(
+    respx.post(f"{BASE_URL}/api/v2/subagents/1/messages").mock(
         return_value=httpx.Response(202, json={"run_id": 42, "status": "accepted"})
     )
-    respx.get(f"{BASE_URL}/api/v1/runs/42").mock(
+    respx.get(f"{BASE_URL}/api/v2/runs/42").mock(
         return_value=httpx.Response(200, json={"data": {
             "id": 42, "status": "running", "output": None,
-            "agent_id": 1, "conversation_id": 1, "trigger_type": "message",
+            "subagent_id": 1, "conversation_id": 1, "trigger_type": "message",
             "inserted_at": "2025-01-01T00:00:00Z",
         }})
     )
@@ -163,10 +163,10 @@ def test_send_message_wait_timeout(client):
 
 @respx.mock
 def test_get_run(client):
-    respx.get(f"{BASE_URL}/api/v1/runs/42").mock(
+    respx.get(f"{BASE_URL}/api/v2/runs/42").mock(
         return_value=httpx.Response(200, json={"data": {
             "id": 42, "status": "completed", "output": "Done",
-            "agent_id": 1, "conversation_id": 5, "trigger_type": "message",
+            "subagent_id": 1, "conversation_id": 5, "trigger_type": "message",
             "inserted_at": "2025-01-01T00:00:00Z",
         }})
     )
@@ -179,10 +179,10 @@ def test_get_run(client):
 
 @respx.mock
 def test_get_run_parses_waiting_for(client):
-    respx.get(f"{BASE_URL}/api/v1/runs/43").mock(
+    respx.get(f"{BASE_URL}/api/v2/runs/43").mock(
         return_value=httpx.Response(200, json={"data": {
             "id": 43, "status": "waiting", "output": None,
-            "agent_id": 1, "conversation_id": 5, "trigger_type": "message",
+            "subagent_id": 1, "conversation_id": 5, "trigger_type": "message",
             "inserted_at": "2025-01-01T00:00:00Z",
             "waiting_for": {
                 "question": "Book the 7pm show?",
@@ -199,10 +199,10 @@ def test_get_run_parses_waiting_for(client):
 
 @respx.mock
 def test_get_run_without_waiting_for(client):
-    respx.get(f"{BASE_URL}/api/v1/runs/44").mock(
+    respx.get(f"{BASE_URL}/api/v2/runs/44").mock(
         return_value=httpx.Response(200, json={"data": {
             "id": 44, "status": "running", "output": None,
-            "agent_id": 1, "conversation_id": None, "trigger_type": "message",
+            "subagent_id": 1, "conversation_id": None, "trigger_type": "message",
             "inserted_at": "2025-01-01T00:00:00Z",
         }})
     )
@@ -214,13 +214,13 @@ def test_get_run_without_waiting_for(client):
 @respx.mock
 def test_send_message_wait_stops_on_waiting(client):
     """A parked agent is waiting on the caller — don't poll until timeout."""
-    respx.post(f"{BASE_URL}/api/v1/agents/1/messages").mock(
+    respx.post(f"{BASE_URL}/api/v2/subagents/1/messages").mock(
         return_value=httpx.Response(202, json={"run_id": 45, "status": "accepted"})
     )
-    respx.get(f"{BASE_URL}/api/v1/runs/45").mock(
+    respx.get(f"{BASE_URL}/api/v2/runs/45").mock(
         return_value=httpx.Response(200, json={"data": {
             "id": 45, "status": "waiting", "output": None,
-            "agent_id": 1, "conversation_id": None, "trigger_type": "message",
+            "subagent_id": 1, "conversation_id": None, "trigger_type": "message",
             "inserted_at": "2025-01-01T00:00:00Z",
             "waiting_for": {"question": "7pm or 8pm?", "tool_call_id": "call_ask"},
         }})
@@ -234,7 +234,7 @@ def test_send_message_wait_stops_on_waiting(client):
 
 @respx.mock
 def test_reply(client):
-    route = respx.post(f"{BASE_URL}/api/v1/runs/45/reply").mock(
+    route = respx.post(f"{BASE_URL}/api/v2/runs/45/reply").mock(
         return_value=httpx.Response(202, json={"status": "accepted", "run_id": 45})
     )
     client.reply(45, "7pm")
@@ -244,7 +244,7 @@ def test_reply(client):
 
 @respx.mock
 def test_get_events(client):
-    respx.get(f"{BASE_URL}/api/v1/runs/42/events").mock(
+    respx.get(f"{BASE_URL}/api/v2/runs/42/events").mock(
         return_value=httpx.Response(200, json={"data": [
             {"id": 1, "sequence": 1, "event_type": "llm_response",
              "payload": {"step": 1}, "source": "worker", "inserted_at": "2025-01-01T00:00:00Z"},
@@ -264,9 +264,9 @@ def test_get_events(client):
 
 @respx.mock
 def test_list_conversations(client):
-    respx.get(f"{BASE_URL}/api/v1/agents/1/conversations").mock(
+    respx.get(f"{BASE_URL}/api/v2/subagents/1/conversations").mock(
         return_value=httpx.Response(200, json={"data": [
-            {"id": 10, "agent_id": 1, "key": "slack:U01", "message_count": 5, "token_estimate": 1200},
+            {"id": 10, "subagent_id": 1, "key": "slack:U01", "message_count": 5, "token_estimate": 1200},
         ]})
     )
     convos = client.list_conversations(1)
@@ -277,9 +277,9 @@ def test_list_conversations(client):
 
 @respx.mock
 def test_get_conversation(client):
-    respx.get(f"{BASE_URL}/api/v1/agents/1/conversations/slack:U01").mock(
+    respx.get(f"{BASE_URL}/api/v2/subagents/1/conversations/slack:U01").mock(
         return_value=httpx.Response(200, json={"data": {
-            "id": 10, "agent_id": 1, "key": "slack:U01", "message_count": 5, "token_estimate": 1200,
+            "id": 10, "subagent_id": 1, "key": "slack:U01", "message_count": 5, "token_estimate": 1200,
         }})
     )
     convo = client.get_conversation(1, "slack:U01")
@@ -289,7 +289,7 @@ def test_get_conversation(client):
 
 @respx.mock
 def test_delete_conversation(client):
-    route = respx.delete(f"{BASE_URL}/api/v1/agents/1/conversations/slack:U01").mock(
+    route = respx.delete(f"{BASE_URL}/api/v2/subagents/1/conversations/slack:U01").mock(
         return_value=httpx.Response(204)
     )
     client.delete_conversation(1, "slack:U01")
@@ -301,7 +301,7 @@ def test_delete_conversation(client):
 
 @respx.mock
 def test_error_handling_404(client):
-    respx.get(f"{BASE_URL}/api/v1/agents/999").mock(
+    respx.get(f"{BASE_URL}/api/v2/subagents/999").mock(
         return_value=httpx.Response(404, json={"error": "not found"})
     )
     with pytest.raises(httpx.HTTPStatusError):
@@ -310,7 +310,7 @@ def test_error_handling_404(client):
 
 @respx.mock
 def test_error_handling_500(client):
-    respx.get(f"{BASE_URL}/api/v1/agents").mock(
+    respx.get(f"{BASE_URL}/api/v2/subagents").mock(
         return_value=httpx.Response(500, json={"error": "internal"})
     )
     with pytest.raises(httpx.HTTPStatusError):
@@ -336,7 +336,7 @@ def test_max_tokens_comes_from_the_task_or_falls_back():
 def _run_json(run_id: int, status: str, agent_id: int = 1, waiting_for=None):
     return {
         "id": run_id,
-        "agent_id": agent_id,
+        "subagent_id": agent_id,
         "status": status,
         "output": None,
         "conversation_id": None,
@@ -348,7 +348,7 @@ def _run_json(run_id: int, status: str, agent_id: int = 1, waiting_for=None):
 
 @respx.mock
 def test_list_runs(client):
-    respx.get(f"{BASE_URL}/api/v1/runs").mock(
+    respx.get(f"{BASE_URL}/api/v2/runs").mock(
         return_value=httpx.Response(200, json={"data": [
             _run_json(3, "running"),
             _run_json(2, "completed"),
@@ -361,7 +361,7 @@ def test_list_runs(client):
 
 @respx.mock
 def test_list_runs_passes_limit(client):
-    route = respx.get(f"{BASE_URL}/api/v1/runs").mock(
+    route = respx.get(f"{BASE_URL}/api/v2/runs").mock(
         return_value=httpx.Response(200, json={"data": []})
     )
     client.list_runs(limit=200)
@@ -370,7 +370,7 @@ def test_list_runs_passes_limit(client):
 
 @respx.mock
 def test_list_runs_filters_by_status_and_agent(client):
-    route = respx.get(f"{BASE_URL}/api/v1/runs").mock(
+    route = respx.get(f"{BASE_URL}/api/v2/runs").mock(
         return_value=httpx.Response(200, json={"data": [
             _run_json(5, "waiting", agent_id=7),
             _run_json(4, "waiting", agent_id=9),
@@ -384,17 +384,17 @@ def test_list_runs_filters_by_status_and_agent(client):
     # The server does the filtering; the params go on the wire.
     params = route.calls[-1].request.url.params
     assert params["status"] == "waiting"
-    assert params["agent_id"] == "7"
+    assert params["subagent_id"] == "7"
 
     client.list_runs()
     unfiltered = route.calls[-1].request.url.params
-    assert "status" not in unfiltered and "agent_id" not in unfiltered
+    assert "status" not in unfiltered and "subagent_id" not in unfiltered
 
 
 @respx.mock
 def test_a_waiting_run_carries_its_question(client):
     """The reason list_runs exists: finding a parked run you have no handle on."""
-    respx.get(f"{BASE_URL}/api/v1/runs").mock(
+    respx.get(f"{BASE_URL}/api/v2/runs").mock(
         return_value=httpx.Response(200, json={"data": [
             _run_json(11, "waiting", waiting_for={
                 "question": "Ship the gard fix, or the in-flight marker?",
@@ -411,7 +411,7 @@ def test_a_waiting_run_carries_its_question(client):
 def test_conversation_keys_are_escaped_in_the_path(client):
     """A key is one path segment: "?" or "#" in it must not change which
     conversation is addressed (deleting "a?b" must not delete "a")."""
-    wrong = respx.delete(f"{BASE_URL}/api/v1/agents/1/conversations/a").mock(
+    wrong = respx.delete(f"{BASE_URL}/api/v2/subagents/1/conversations/a").mock(
         return_value=httpx.Response(204)
     )
     right = respx.delete(url__regex=r"/conversations/a%3Fb%23c$").mock(
@@ -420,23 +420,23 @@ def test_conversation_keys_are_escaped_in_the_path(client):
     client.delete_conversation(1, "a?b#c")
     assert right.called
     assert not wrong.called
-    assert right.calls.last.request.url.raw_path == b"/api/v1/agents/1/conversations/a%3Fb%23c"
+    assert right.calls.last.request.url.raw_path == b"/api/v2/subagents/1/conversations/a%3Fb%23c"
 
     get = respx.get(url__regex=r"/conversations/slack%3AC1$").mock(
         return_value=httpx.Response(200, json={"data": {
-            "id": 11, "agent_id": 1, "key": "slack:C1",
+            "id": 11, "subagent_id": 1, "key": "slack:C1",
         }})
     )
     assert client.get_conversation(1, "slack:C1").key == "slack:C1"
-    assert get.calls.last.request.url.raw_path == b"/api/v1/agents/1/conversations/slack%3AC1"
+    assert get.calls.last.request.url.raw_path == b"/api/v2/subagents/1/conversations/slack%3AC1"
 
 
 @pytest.mark.parametrize("key", ["..", ".", "", "a/b", "../../runs/1"])
 @respx.mock(assert_all_called=False)
 def test_a_conversation_key_cannot_escape_its_path_segment(respx_mock, client, key):
     """quote() keeps "..", and the URL is normalised before sending, so
-    delete_conversation(1, "..") would DELETE /api/v1/agents/1 — the agent."""
-    agent = respx_mock.delete(f"{BASE_URL}/api/v1/agents/1").mock(return_value=httpx.Response(204))
+    delete_conversation(1, "..") would DELETE /api/v2/subagents/1 — the agent."""
+    agent = respx_mock.delete(f"{BASE_URL}/api/v2/subagents/1").mock(return_value=httpx.Response(204))
     anything = respx_mock.route().mock(return_value=httpx.Response(204))
     with pytest.raises(ValueError, match="path segment"):
         client.delete_conversation(1, key)

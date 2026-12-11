@@ -29,7 +29,7 @@ def _phoenix_server(frames):
 
 @respx.mock(assert_all_mocked=False)
 def test_stream_yields_events_until_completed(respx_mock):
-    respx_mock.route(host="127.0.0.1", path="/api/v1/agents/7/messages").mock(
+    respx_mock.route(host="127.0.0.1", path="/api/v2/subagents/7/messages").mock(
         return_value=httpx.Response(202, json={"run_id": 42, "status": "accepted"})
     )
     server, joined = _phoenix_server([
@@ -53,7 +53,7 @@ def test_stream_yields_events_until_completed(respx_mock):
 def test_stream_times_out_when_nothing_arrives(respx_mock):
     import pytest
 
-    respx_mock.route(host="127.0.0.1", path="/api/v1/agents/7/messages").mock(
+    respx_mock.route(host="127.0.0.1", path="/api/v2/subagents/7/messages").mock(
         return_value=httpx.Response(202, json={"run_id": 42, "status": "accepted"})
     )
     server, _joined = _phoenix_server([])

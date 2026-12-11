@@ -25,7 +25,7 @@ def _answer(**data):
 
 @respx.mock
 def test_define_pushes_the_whole_realm(client):
-    route = respx.put(f"{BASE_URL}/api/v1/realms/fulla/definition").mock(return_value=_answer(version=3))
+    route = respx.put(f"{BASE_URL}/api/v2/agents/fulla").mock(return_value=_answer(version=3))
     agents = [
         Agent(name="fulla", system_prompt="You are Fulla.", subagents={"mode": "allowlist", "allowed_agents": ["fulla-reminder"]}),
         Agent(name="fulla-group-1", system_prompt="Group.", family="fulla-group"),
@@ -45,7 +45,7 @@ def test_define_pushes_the_whole_realm(client):
 
 @respx.mock
 def test_send_message_records_source_and_origin(client):
-    route = respx.post(f"{BASE_URL}/api/v1/agents/1/messages").mock(
+    route = respx.post(f"{BASE_URL}/api/v2/subagents/1/messages").mock(
         return_value=httpx.Response(202, json={"run_id": 9, "status": "accepted"})
     )
     client.send_message(1, "hi", source="signal", origin_run_id=4)
@@ -56,7 +56,7 @@ def test_send_message_records_source_and_origin(client):
 
 @respx.mock
 def test_send_message_outside_a_tool_sends_no_origin(client):
-    route = respx.post(f"{BASE_URL}/api/v1/agents/1/messages").mock(
+    route = respx.post(f"{BASE_URL}/api/v2/subagents/1/messages").mock(
         return_value=httpx.Response(202, json={"run_id": 9, "status": "accepted"})
     )
     assert current_run_id() is None
@@ -71,7 +71,7 @@ def _worker():
 @pytest.mark.parametrize("asynchronous", [False, True])
 @respx.mock
 def test_a_tool_that_sends_a_message_records_its_run(asynchronous):
-    route = respx.post(f"{BASE_URL}/api/v1/agents/7/messages").mock(
+    route = respx.post(f"{BASE_URL}/api/v2/subagents/7/messages").mock(
         return_value=httpx.Response(202, json={"run_id": 99, "status": "accepted"})
     )
     seen = []
@@ -103,7 +103,7 @@ def test_a_tool_that_sends_a_message_records_its_run(asynchronous):
 
 @respx.mock
 def test_an_implied_origin_in_another_realm_is_dropped(client):
-    route = respx.post(f"{BASE_URL}/api/v1/agents/7/messages").mock(side_effect=[
+    route = respx.post(f"{BASE_URL}/api/v2/subagents/7/messages").mock(side_effect=[
         httpx.Response(422, json={"error": {"origin_run_id": ["is not a run of this agent's realm"]}}),
         httpx.Response(202, json={"run_id": 99, "status": "accepted"}),
     ])
@@ -122,7 +122,7 @@ def test_an_implied_origin_in_another_realm_is_dropped(client):
 
 @respx.mock
 def test_an_explicit_origin_that_is_refused_raises(client):
-    respx.post(f"{BASE_URL}/api/v1/agents/7/messages").mock(
+    respx.post(f"{BASE_URL}/api/v2/subagents/7/messages").mock(
         return_value=httpx.Response(422, json={"error": {"origin_run_id": ["is not a run of this agent's realm"]}})
     )
     with pytest.raises(httpx.HTTPStatusError):
@@ -131,8 +131,8 @@ def test_an_explicit_origin_that_is_refused_raises(client):
 
 @respx.mock
 def test_run_with_realm_pushes_a_definition_instead_of_each_agent(monkeypatch):
-    put = respx.put(f"{BASE_URL}/api/v1/realms/fulla/definition").mock(return_value=_answer(version=2, kept=["fulla-watch"]))
-    listing = respx.get(f"{BASE_URL}/api/v1/agents").mock(return_value=httpx.Response(200, json={"data": []}))
+    put = respx.put(f"{BASE_URL}/api/v2/agents/fulla").mock(return_value=_answer(version=2, kept=["fulla-watch"]))
+    listing = respx.get(f"{BASE_URL}/api/v2/subagents").mock(return_value=httpx.Response(200, json={"data": []}))
     worker = _worker()
 
     async def no_loop(agents, wid):
