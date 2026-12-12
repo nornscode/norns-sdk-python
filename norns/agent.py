@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import inspect
+import re
 import warnings
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Callable, get_type_hints
 
 
@@ -17,15 +18,40 @@ class ToolDef:
     input_schema: dict
     handler: Callable
     side_effect: bool = False
+    # The pack this tool belongs to: a short lowercase name grouping it with
+    # related tools ("coding"). An Agent can allow a whole pack with
+    # `packs=[...]`. A label only; calls still go by tool name.
+    pack: str | None = None
+
+    def __post_init__(self):
+        if self.pack is not None and not _PACK_NAME.match(self.pack):
+            raise ValueError(
+                f"Tool '{self.name}': pack must be lowercase letters, digits, '_', '.' or '-' "
+                f"(up to 63, starting with a letter or digit), got {self.pack!r}"
+            )
 
     def to_registration(self) -> dict:
         """Convert to the wire format for worker registration."""
-        return {
+        registration = {
             "name": self.name,
             "description": self.description,
             "input_schema": self.input_schema,
             "side_effect": self.side_effect,
         }
+        if self.pack is not None:
+            registration["pack"] = self.pack
+        return registration
+
+
+_PACK_NAME = re.compile(r"\A[a-z0-9][a-z0-9_.-]{0,62}\Z")
+
+
+def in_pack(pack: str, tools: list[ToolDef]) -> list[ToolDef]:
+    """The same tools, each put in `pack`.
+
+        coding = in_pack("coding", [provision_environment, start_coding_agent])
+    """
+    return [replace(t, pack=pack) for t in tools]
 
 
 def tool(
@@ -34,6 +60,7 @@ def tool(
     name: str | None = None,
     description: str | None = None,
     side_effect: bool = False,
+    pack: str | None = None,
 ) -> ToolDef | Callable:
     """Decorator to define a tool from a function.
 
@@ -46,6 +73,11 @@ def tool(
         @tool(side_effect=True)
         def send_email(to: str, subject: str, body: str) -> str:
             '''Send an email.'''
+            ...
+
+        @tool(pack="coding")
+        def open_pull_request(repo: str, branch: str) -> str:
+            '''Open a pull request.'''
             ...
     """
 
@@ -60,6 +92,7 @@ def tool(
             input_schema=schema,
             handler=f,
             side_effect=side_effect,
+            pack=pack,
         )
 
     if fn is not None:
@@ -162,6 +195,11 @@ class Agent:
     # worker serves several. Built-ins (ask_human, wait, launch_agent,
     # list_agents) are never filtered, so they don't belong here.
     allowed_tools: list[str] | None = None
+    # Packs whose tools this agent is offered, alongside allowed_tools. Any
+    # worker's packs, not only this one's: a pack is resolved on the server
+    # each time tools are offered, so a tool added to it later is included.
+    # Setting it limits the agent to these packs plus allowed_tools.
+    packs: list[str] | None = None
     # Sub-agent policy, sent as-is: {"mode": "open" | "allowlist" |
     # "disabled", "allowed_agents": [names], "allow_list_agents": bool,
     # "max_depth": int}. None leaves the server's default (open, depth 3).

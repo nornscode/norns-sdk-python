@@ -162,6 +162,27 @@ best-effort: for anything that must never happen twice, also pass the key on
 to a provider that dedupes (most payment APIs take an idempotency key of their
 own).
 
+### Packs
+
+Put related tools in a pack, and an agent can allow the whole pack by name
+instead of listing each tool:
+
+```python
+@tool(pack="coding")
+def open_pull_request(repo: str, branch: str) -> str:
+    """Open a pull request."""
+    ...
+
+coding_tools = in_pack("coding", [provision_environment, start_coding_agent])
+
+builder = Agent(name="builder", packs=["coding"], allowed_tools=["search"])
+```
+
+`packs` can name any worker's pack, not only this one's. Norns resolves it
+each time it offers tools, so a tool added to the pack later reaches the
+agent without a redeploy. Setting `packs` limits the agent to those packs
+plus `allowed_tools`. A pack is a label only: calls still route by tool name.
+
 Async handlers work too:
 
 ```python
@@ -187,6 +208,7 @@ agent = Agent(
     on_failure="retry_last_step",    # "stop" or "retry_last_step"
     max_tokens=8192,                 # ceiling on one response
     allowed_tools=["search"],        # offer only these of its tools (default: every tool)
+    packs=["coding"],                # and every tool in these packs
     subagents={"mode": "disabled"},  # launch_agent / list_agents policy (default: open)
 )
 ```
