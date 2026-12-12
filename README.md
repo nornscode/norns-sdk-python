@@ -255,6 +255,12 @@ norns.run([fulla, reminder, *groups], realm="fulla",
           channels={"signal": ["fulla", *[g.name for g in groups]]})
 ```
 
+The server works out each subagent's role (entry point or helper) from
+channels and launches. A helper that your own code starts with a message,
+not a `launch_agent` call, looks like an entry point; pin it with
+`role="subagent"` (or `"entry_point"`). `purpose` is a one-line description
+for the dashboard. Left out, both keep whatever the server has.
+
 `NornsClient.define(realm, agents, channels=...)` does the same push
 without running a worker.
 
