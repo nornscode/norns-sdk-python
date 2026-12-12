@@ -2,7 +2,7 @@
 
 import pytest
 
-from norns import Agent, tool
+from norns import Agent, in_pack, tool
 
 
 def test_tool_decorator_basic():
@@ -144,3 +144,59 @@ def test_subagent_conversation_is_validated():
         assert Agent(name="bot", subagent_conversation=value).subagent_conversation == value
     with pytest.raises(ValueError, match="per_parent"):
         Agent(name="bot", subagent_conversation="shared")
+
+
+def test_tool_pack_is_sent_only_when_set():
+    @tool(pack="coding")
+    def open_pull_request(repo: str) -> str:
+        """Open a PR."""
+        return "ok"
+
+    @tool
+    def plain(x: str) -> str:
+        """Plain."""
+        return x
+
+    assert open_pull_request.to_registration()["pack"] == "coding"
+    assert "pack" not in plain.to_registration()
+
+
+def test_tool_pack_name_is_validated():
+    with pytest.raises(ValueError, match="pack must be"):
+        @tool(pack="Coding Tools")
+        def bad(x: str) -> str:
+            """Bad."""
+            return x
+
+
+def test_in_pack_tags_copies():
+    @tool
+    def a(x: str) -> str:
+        """A."""
+        return x
+
+    @tool
+    def b(x: str) -> str:
+        """B."""
+        return x
+
+    packed = in_pack("coding", [a, b])
+    assert [t.pack for t in packed] == ["coding", "coding"]
+    assert a.pack is None
+
+
+def test_packs_become_an_allowlist_policy():
+    from norns.client import agent_body
+
+    body = agent_body(Agent(name="coder", packs=["coding"]))
+    assert body["model_config"]["tools"] == {"mode": "allowlist", "allowed_tools": [], "packs": ["coding"]}
+
+    @tool
+    def search(q: str) -> str:
+        """Search."""
+        return q
+
+    body = agent_body(Agent(name="both", tools=[search], allowed_tools=["search"], packs=["coding"]))
+    assert body["model_config"]["tools"] == {"mode": "allowlist", "allowed_tools": ["search"], "packs": ["coding"]}
+
+    assert "tools" not in agent_body(Agent(name="open"))["model_config"]

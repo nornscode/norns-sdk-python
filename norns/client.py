@@ -237,8 +237,10 @@ def agent_body(agent: Agent) -> dict:
     }
     # Policies are only sent when set. The update replaces model_config
     # whole, so dropping one from the Agent drops it on the server too.
-    if agent.allowed_tools is not None:
-        model_config["tools"] = {"mode": "allowlist", "allowed_tools": list(agent.allowed_tools)}
+    if agent.allowed_tools is not None or agent.packs is not None:
+        model_config["tools"] = {"mode": "allowlist", "allowed_tools": list(agent.allowed_tools or [])}
+        if agent.packs is not None:
+            model_config["tools"]["packs"] = list(agent.packs)
     if agent.subagents is not None:
         model_config["subagents"] = agent.subagents
     if agent.subagent_conversation is not None:
