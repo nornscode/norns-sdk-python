@@ -25,6 +25,7 @@ import websockets
 import websockets.sync.client
 
 from norns.agent import Agent, ToolDef
+from norns.connectors.gateway import Gateway
 from norns.models import (
     AgentResponse,
     ConversationResponse,
@@ -261,15 +262,26 @@ def agent_body(agent: Agent) -> dict:
     return body
 
 
-def definition_body(agents: list[Agent], channels: dict[str, list[str]] | None = None, name: str | None = None) -> dict:
+def definition_body(agents: list[Agent], channels: dict[str, list[str]] | list[dict] | None = None, name: str | None = None) -> dict:
     """The body of PUT /api/v2/agents/:agent."""
     body: dict[str, Any] = {
         "subagents": [agent_body(a) for a in agents],
-        "channels": [{"name": n, "to": list(to)} for n, to in (channels or {}).items()],
+        "channels": _channels_body(channels),
     }
     if name is not None:
         body["name"] = name
     return body
+
+
+def _channels_body(channels) -> list[dict]:
+    """Channels as a dict of name to the agents it reaches (the ways in an
+    app runs itself), or a list of channel maps, which may name a
+    `connection` to route from (see docs/connections.md in Norns)."""
+    if not channels:
+        return []
+    if isinstance(channels, dict):
+        return [{"name": n, "to": list(to)} for n, to in channels.items()]
+    return [dict(c) for c in channels]
 
 
 def _scoped_key(api_key: str) -> bool:
@@ -316,7 +328,9 @@ def _llm_provider(agents: list[Agent]) -> str:
             f"Agents on one worker disagree on llm_provider ({sorted(providers)}); "
             'give their models a provider prefix instead, e.g. "openai/gpt-4o"'
         )
-    return providers.pop() if providers else agents[0].llm_provider
+    if providers:
+        return providers.pop()
+    return agents[0].llm_provider if agents else "anthropic"
 
 
 class Norns:
@@ -340,6 +354,8 @@ class Norns:
         self._gard: str | int | None = None
         self._claim_token: str | None = None
         self._capabilities: list[str] = ["llm", "tools"]
+        self._connectors: list = []
+        self._serve_agents: str | list | None = None
         self._ws = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._shutdown: asyncio.Event | None = None
@@ -361,10 +377,18 @@ class Norns:
         capabilities: list[str] | None = None,
         shutdown_timeout: float | None = None,
         realm: str | None = None,
-        channels: dict[str, list[str]] | None = None,
+        channels: dict[str, list[str]] | list[dict] | None = None,
+        connectors: list | None = None,
+        serve_agents: str | list | None = None,
     ):
         """Connect as a worker, register the agent, and handle tasks until
         told to stop.
+
+        `connectors` (see `norns.connectors`) makes this worker a gateway
+        too: Norns hands it the account's connections those connectors
+        serve, and it holds their listeners. `serve_agents` is the agent
+        scope to join with ("all", or ids/slugs); a connection open to every
+        agent is held only by a worker serving "all".
 
         With `realm`, the agents are pushed as that realm's whole definition
         in one call (see `NornsClient.define`): each push that changes
@@ -413,11 +437,15 @@ class Norns:
         logging.getLogger("litellm").setLevel(logging.WARNING)
         logging.getLogger("httpx").setLevel(logging.WARNING)
 
-        agents = _agent_list(agent)
+        self._connectors = list(connectors or [])
+        self._serve_agents = serve_agents
+        agents = _agent_list(agent) if (agent or not self._connectors) else []
         # A bad combination fails before anything reaches the server.
         _tools_by_name(agents)
         _llm_provider(agents)
-        if _scoped_key(self.api_key):
+        if not agents:
+            pass  # a gateway alone has no definitions to register
+        elif _scoped_key(self.api_key):
             logger.info(
                 "Worker key is scoped (nrnw_): skipping agent registration. "
                 "Register the agent definitions with a tenant key."
@@ -458,6 +486,31 @@ class Norns:
             # (Windows, non-main thread): there is no drain, just exit.
             logger.info("Worker shutting down.")
 
+    def run_gateway(
+        self,
+        connectors: list,
+        *,
+        worker_id: str | None = None,
+        serve_agents: str | list = "all",
+        shutdown_timeout: float | None = None,
+    ):
+        """Run only as a gateway: hold the connections `connectors` serve,
+        with no agents and no LLM. Blocks like `run`.
+
+            from norns.connectors.slack import SlackConnector
+            Norns(url, api_key=key).run_gateway([SlackConnector()])
+        """
+        if not connectors:
+            raise ValueError("run_gateway needs at least one connector")
+        self.run(
+            [],
+            worker_id=worker_id,
+            capabilities=["tools"],
+            connectors=connectors,
+            serve_agents=serve_agents,
+            shutdown_timeout=shutdown_timeout,
+        )
+
     def shutdown(self):
         """Ask a running worker to drain and stop. Safe from any thread —
         a tool handler can call it, and so can a test. `run()` returns
@@ -496,7 +549,7 @@ class Norns:
         )
         future.result(timeout=10)
 
-    def _push_definition(self, realm: str, agents: list[Agent], channels: dict[str, list[str]] | None):
+    def _push_definition(self, realm: str, agents: list[Agent], channels: dict[str, list[str]] | list[dict] | None):
         headers = {"Authorization": f"Bearer {self.api_key}"}
         with httpx.Client(base_url=self.url, headers=headers) as client:
             resp = client.put(f"/api/v2/agents/{_segment(realm)}", json=definition_body(agents, channels))
@@ -538,7 +591,7 @@ class Norns:
     async def _run_loop(self, agents: Agent | list[Agent], worker_id: str):
         """Main event loop: connect, register, handle tasks, reconnect on
         failure, until shutdown is requested."""
-        agents = _agent_list(agents)
+        agents = _agent_list(agents) if (agents or not self._connectors) else []
         tools_by_name = _tools_by_name(agents)
         self._llm_provider = _llm_provider(agents)
         self._loop = asyncio.get_running_loop()
@@ -608,7 +661,7 @@ class Norns:
     def _join_payload(self, agents: Agent | list[Agent], worker_id: str) -> dict:
         # The server reads only the tools from here; agent definitions,
         # policies included, reach it through _ensure_agent.
-        agents = _agent_list(agents)
+        agents = _agent_list(agents) if (agents or not self._connectors) else []
         payload = {
             "worker_id": worker_id,
             "tools": [t.to_registration() for t in _tools_by_name(agents).values()],
@@ -621,6 +674,12 @@ class Norns:
         if self._gard is not None:
             payload["gard"] = self._gard
             payload["claim_token"] = self._claim_token
+
+        if self._connectors:
+            payload["connectors"] = [c.declaration() for c in self._connectors]
+
+        if self._serve_agents is not None:
+            payload["agents"] = self._serve_agents
 
         return payload
 
@@ -677,6 +736,9 @@ class Norns:
                 in_flight.add(task)
                 task.add_done_callback(in_flight.discard)
 
+            # Connections Norns hands this worker, if it serves connectors.
+            gateway = Gateway(self._connectors, self._push) if self._connectors else None
+
             # Drains and closes the socket once shutdown is requested; the
             # receive loop below then ends because the connection is gone.
             drain_task = asyncio.create_task(self._drain_on_shutdown(ws, in_flight))
@@ -695,6 +757,15 @@ class Norns:
 
                     elif event == "tool_task":
                         spawn(self._run_tool_task(ws, payload, tools_by_name))
+
+                    elif event == "connection_start" and gateway is not None:
+                        gateway.start(payload)
+
+                    elif event == "connection_stop" and gateway is not None:
+                        gateway.stop(payload.get("connection_id"))
+
+                    elif event == "connection_deliver" and gateway is not None:
+                        spawn(gateway.deliver(payload))
 
                     elif event == "phx_reply" and isinstance(payload, dict) and payload.get("status") == "error":
                         # e.g. a rejected register_port — surface it, don't die
@@ -718,6 +789,9 @@ class Norns:
 
             finally:
                 self._ws = None
+                if gateway is not None:
+                    # Norns hands the connections out again on the next join.
+                    gateway.stop_all()
                 heartbeat_task.cancel()
                 drain_task.cancel()
                 # In-flight results can't be delivered on the next
@@ -1158,7 +1232,7 @@ class NornsClient:
         realm: str,
         agents: list[Agent],
         *,
-        channels: dict[str, list[str]] | None = None,
+        channels: dict[str, list[str]] | list[dict] | None = None,
         name: str | None = None,
     ) -> dict:
         """Declare a realm's agents in one call, as its next version.
