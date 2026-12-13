@@ -294,6 +294,34 @@ Nothing to pass: `norns.current_run_id()` holds the serving run while a
 handler runs, and `send_message` reads it. Pass `origin_run_id` to name
 another run.
 
+## Connections
+
+A connection (a Slack workspace, a Telegram bot) is set up once in Norns, on
+the Connections page or `POST /api/v2/connections`, and an Agent routes its
+messages by naming it in a channel:
+
+```python
+norns.run(
+    agents, realm="mimir",
+    channels=[{"name": "slack", "connection": "deeptree-slack",
+               "subagent": "mimir-agent", "match": {"mention": True}}],
+)
+```
+
+Norns starts the runs and sends replies and `ask_human` questions back. The
+listener runs in a gateway: any worker that serves connectors. Run one on
+its own, or pass `connectors=[...]` to `run`:
+
+```python
+from norns.connectors.slack import SlackConnector   # pip install norns-sdk[slack]
+
+Norns(url, api_key=key).run_gateway([SlackConnector()])
+```
+
+Write your own by subclassing `norns.connectors.Connector` with `listen`
+(hold the listener, `await conn.emit(Inbound(...))`) and `send`. See
+`norns/connectors/__init__.py` and Norns's `docs/connections.md`.
+
 ## Docs
 
 - [Messaging client design](docs/messaging-client-design.md)
