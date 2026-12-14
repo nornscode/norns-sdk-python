@@ -261,9 +261,10 @@ while a reply is being worked on take over: that run is marked superseded
 and never answers, and a new run answers everything unanswered. Messages
 sent within `debounce_ms` (default 1500) of each other become one run.
 `"interrupt"` stops the run and starts nothing; `"queue"` is the default.
-`send_message(..., wait=True)` on a superseded run returns with status
-`"superseded"` (`result.is_superseded`) and no output: the newer message's
-own send gets the answer, so a chat handler posts nothing.
+`send_message(..., wait=True)` follows a superseded run to the run that took
+over and returns that one (`result.run_id`). Several sends can end on the same
+run, so a chat handler that waits per message should post each run's answer
+once, keyed by `run_id`.
 
 LLM tasks carry the model name, not the agent, so agents whose `model` has
 no `provider/` prefix must share one `llm_provider`. Prefix the model
