@@ -86,11 +86,20 @@ class MessageResult:
     output: str | None
     conversation_key: str | None
     waiting_for: WaitingFor | None = None
+    # Status "superseded": a newer message took over this run (input policy
+    # "steer") and this is the run that answers instead; None under
+    # "interrupt". The reply belongs to whoever sent that newer message.
+    superseded_by_run_id: int | None = None
 
     @property
     def is_waiting(self) -> bool:
         """Whether the agent is parked on a question rather than finished."""
         return self.status == "waiting"
+
+    @property
+    def is_superseded(self) -> bool:
+        """Whether a newer message took over; this run will not answer."""
+        return self.status == "superseded"
 
 
 @dataclass

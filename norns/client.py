@@ -1222,11 +1222,8 @@ class NornsClient:
         poll_interval = 0.5
         while time.monotonic() < deadline:
             run = self.get_run(run_id)
-            # A newer message took over: the run that will answer is the
-            # one to wait for.
-            if run.status == "superseded" and run.superseded_by_run_id:
-                run_id = run.superseded_by_run_id
-                continue
+            # "superseded": a newer message took over (input policy steer or
+            # interrupt). Its own send answers; this one has nothing to say.
             if run.status in ("completed", "failed", "error", "waiting", "superseded"):
                 return MessageResult(
                     run_id=run_id,
@@ -1234,6 +1231,7 @@ class NornsClient:
                     output=run.output,
                     conversation_key=conversation_key,
                     waiting_for=run.waiting_for,
+                    superseded_by_run_id=run.superseded_by_run_id,
                 )
             time.sleep(poll_interval)
             poll_interval = min(poll_interval * 1.5, 3.0)
