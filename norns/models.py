@@ -39,6 +39,9 @@ class RunResponse:
     trigger_type: str
     inserted_at: str
     waiting_for: WaitingFor | None = None
+    # Set when a newer message took over (input policy "steer"): the run that
+    # will answer instead. None under "interrupt", or for any other run.
+    superseded_by_run_id: int | None = None
 
     @property
     def is_waiting(self) -> bool:

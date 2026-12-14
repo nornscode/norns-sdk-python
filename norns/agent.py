@@ -220,6 +220,16 @@ class Agent:
     # One line on what it is for, shown on the dashboard. None keeps what
     # the server has.
     purpose: str | None = None
+    # What a person's message does when this agent's conversation is already
+    # working: "queue" (the server's default: wait its turn), "steer"
+    # (supersede the run under way and restart with every unanswered
+    # message) or "interrupt" (supersede it, start nothing). None leaves it
+    # to the server.
+    input_policy: str | None = None
+    # Under steer or interrupt, how long a new run waits for more messages
+    # before its first model call, so a burst becomes one run. None leaves
+    # the server's default (1500 ms under steer/interrupt, 0 under queue).
+    debounce_ms: int | None = None
 
     def __post_init__(self):
         if self.mode is not None:
@@ -232,6 +242,11 @@ class Agent:
         if self.role not in (None, *ROLES):
             raise ValueError(
                 f"Agent '{self.name}': role must be one of {', '.join(ROLES)}, got {self.role!r}"
+            )
+        if self.input_policy not in (None, *INPUT_POLICIES):
+            raise ValueError(
+                f"Agent '{self.name}': input_policy must be one of "
+                f"{', '.join(INPUT_POLICIES)}, got {self.input_policy!r}"
             )
         if self.subagent_conversation not in (None, *SUBAGENT_CONVERSATIONS):
             raise ValueError(
@@ -269,4 +284,5 @@ class Agent:
 
 
 SUBAGENT_CONVERSATIONS = ("per_launch", "per_parent")
+INPUT_POLICIES = ("queue", "steer", "interrupt")
 ROLES = ("entry_point", "subagent")
