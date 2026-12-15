@@ -200,3 +200,17 @@ def test_packs_become_an_allowlist_policy():
     assert body["model_config"]["tools"] == {"mode": "allowlist", "allowed_tools": ["search"], "packs": ["coding"]}
 
     assert "tools" not in agent_body(Agent(name="open"))["model_config"]
+
+
+def test_input_policy_goes_in_model_config_only_when_set():
+    from norns.client import agent_body
+
+    body = agent_body(Agent(name="chat", input_policy="steer", debounce_ms=1000))
+    assert body["model_config"]["input_policy"] == "steer"
+    assert body["model_config"]["debounce_ms"] == 1000
+
+    plain = agent_body(Agent(name="plain"))["model_config"]
+    assert "input_policy" not in plain and "debounce_ms" not in plain
+
+    with pytest.raises(ValueError, match="input_policy"):
+        Agent(name="typo", input_policy="steering")

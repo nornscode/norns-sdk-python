@@ -469,3 +469,46 @@ def test_segment_escapes_everything():
     assert _segment("a b:c@d%e?f#g") == "a%20b%3Ac%40d%25e%3Ff%23g"
     assert _segment("...") == "..."
     assert _segment("v1.2") == "v1.2"
+
+
+@respx.mock
+def test_send_message_wait_follows_a_superseded_run(client):
+    """Under steer a newer message takes over: wait for the run that answers."""
+    post = respx.post(f"{BASE_URL}/api/v2/subagents/1/messages").mock(
+        return_value=httpx.Response(202, json={"run_id": 42, "status": "accepted"})
+    )
+    respx.get(f"{BASE_URL}/api/v2/runs/42").mock(
+        return_value=httpx.Response(200, json={"data": {
+            "id": 42, "status": "superseded", "output": None, "superseded_by_run_id": 43,
+            "subagent_id": 1, "conversation_id": 1, "trigger_type": "message",
+            "inserted_at": "2025-01-01T00:00:00Z",
+        }})
+    )
+    respx.get(f"{BASE_URL}/api/v2/runs/43").mock(
+        return_value=httpx.Response(200, json={"data": {
+            "id": 43, "status": "completed", "output": "Both answered",
+            "subagent_id": 1, "conversation_id": 1, "trigger_type": "message",
+            "inserted_at": "2025-01-01T00:00:00Z",
+        }})
+    )
+
+    result = client.send_message(1, "in paris", wait=True, timeout=5, input_policy="steer")
+    assert (result.run_id, result.status, result.output) == (43, "completed", "Both answered")
+    assert json.loads(post.calls[0].request.content)["input_policy"] == "steer"
+
+
+@respx.mock
+def test_send_message_wait_stops_on_an_interrupted_run(client):
+    respx.post(f"{BASE_URL}/api/v2/subagents/1/messages").mock(
+        return_value=httpx.Response(202, json={"run_id": 42, "status": "accepted"})
+    )
+    respx.get(f"{BASE_URL}/api/v2/runs/42").mock(
+        return_value=httpx.Response(200, json={"data": {
+            "id": 42, "status": "superseded", "output": None, "superseded_by_run_id": None,
+            "subagent_id": 1, "conversation_id": 1, "trigger_type": "message",
+            "inserted_at": "2025-01-01T00:00:00Z",
+        }})
+    )
+
+    result = client.send_message(1, "stop", wait=True, timeout=5)
+    assert result.is_superseded and result.output is None

@@ -236,6 +236,10 @@ def agent_body(agent: Agent) -> dict:
         "context_policy": agent.context_policy,
         "max_tokens": agent.max_tokens,
     }
+    if agent.input_policy is not None:
+        model_config["input_policy"] = agent.input_policy
+    if agent.debounce_ms is not None:
+        model_config["debounce_ms"] = agent.debounce_ms
     # Policies are only sent when set. The update replaces model_config
     # whole, so dropping one from the Agent drops it on the server too.
     if agent.allowed_tools is not None or agent.packs is not None:
@@ -1077,6 +1081,7 @@ def _parse_run(data: dict) -> RunResponse:
         trigger_type=data.get("trigger_type", "message"),
         inserted_at=data["inserted_at"],
         waiting_for=WaitingFor.from_dict(data.get("waiting_for")),
+        superseded_by_run_id=data.get("superseded_by_run_id"),
     )
 
 
@@ -1157,6 +1162,7 @@ class NornsClient:
         timeout: float = 30,
         source: str | None = None,
         origin_run_id: int | None = None,
+        input_policy: str | None = None,
     ) -> MessageResult:
         """Send a message to an agent.
 
@@ -1171,6 +1177,8 @@ class NornsClient:
             origin_run_id: The run that started this one. Defaults to the
                 run whose tool call is sending it, when called from a tool
                 handler; a run in another realm is left off.
+            input_policy: "queue", "steer" or "interrupt" for this message
+                only; otherwise the agent's own policy applies.
 
         Returns:
             MessageResult with run_id, status, and output (if wait=True and completed).
@@ -1181,6 +1189,8 @@ class NornsClient:
             body["conversation_key"] = conversation_key
         if source is not None:
             body["source"] = source
+        if input_policy is not None:
+            body["input_policy"] = input_policy
         implied = origin_run_id is None
         origin = current_run_id() if implied else origin_run_id
         if origin is not None:
@@ -1212,7 +1222,16 @@ class NornsClient:
         poll_interval = 0.5
         while time.monotonic() < deadline:
             run = self.get_run(run_id)
-            if run.status in ("completed", "failed", "error", "waiting"):
+            # A newer message took over (input policy steer): the run that
+            # answers is the one to wait for. Under steer several sends can
+            # end on the same run (a message that lands while tools run is
+            # taken into the run under way, and both are then superseded by
+            # one successor), so a caller posts a run's answer once per run_id.
+            if run.status == "superseded" and run.superseded_by_run_id:
+                run_id = run.superseded_by_run_id
+                continue
+            # Superseded with no successor: interrupt, nothing will answer.
+            if run.status in ("completed", "failed", "error", "waiting", "superseded"):
                 return MessageResult(
                     run_id=run_id,
                     status=run.status,

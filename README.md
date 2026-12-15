@@ -256,6 +256,16 @@ when the agent is launched by another: `"per_launch"` starts a fresh
 conversation each time, `"per_parent"` keeps one per parent conversation —
 a launch while the previous one is still working tells the parent to wait.
 
+For a chat agent, `input_policy="steer"` makes a message that arrives
+while a reply is being worked on take over: that run is marked superseded
+and never answers, and a new run answers everything unanswered. Messages
+sent within `debounce_ms` (default 1500) of each other become one run.
+`"interrupt"` stops the run and starts nothing; `"queue"` is the default.
+`send_message(..., wait=True)` follows a superseded run to the run that took
+over and returns that one (`result.run_id`). Several sends can end on the same
+run, so a chat handler that waits per message should post each run's answer
+once, keyed by `run_id`.
+
 LLM tasks carry the model name, not the agent, so agents whose `model` has
 no `provider/` prefix must share one `llm_provider`. Prefix the model
 (`"openai/gpt-4o"`) to mix providers.
