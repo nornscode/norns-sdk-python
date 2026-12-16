@@ -270,6 +270,8 @@ def agent_body(agent: Agent) -> dict:
         model_config["tools"] = {"mode": "allowlist", "allowed_tools": list(agent.allowed_tools or [])}
         if agent.packs is not None:
             model_config["tools"]["packs"] = list(agent.packs)
+    if agent.builtins is not None:
+        model_config.setdefault("tools", {})["builtins"] = list(agent.builtins)
     if agent.owners is not None:
         model_config.setdefault("tools", {})["owners"] = list(agent.owners)
     if agent.caller_rules is not None:

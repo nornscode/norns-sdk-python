@@ -192,9 +192,15 @@ class Agent:
     max_tokens: int | None = None
     # Names from `tools` this agent is offered. None offers every tool
     # registered in the tenant — including other agents' tools when one
-    # worker serves several. Built-ins (ask_human, wait, launch_agent,
-    # list_agents) are never filtered, so they don't belong here.
+    # worker serves several. Built-ins don't belong here: `builtins` picks
+    # those.
     allowed_tools: list[str] | None = None
+    # The Norns built-ins this agent is offered, by name: ask_human, wait,
+    # launch_agent, list_agents, list_runs, inspect_run, history_describe,
+    # history_search, history_query, schedule, list_schedules,
+    # cancel_schedule. None offers every one; [] offers none. The server
+    # also refuses a call to one left out, so a model can't name its way in.
+    builtins: list[str] | None = None
     # Packs whose tools this agent is offered, alongside allowed_tools. Any
     # worker's packs, not only this one's: a pack is resolved on the server
     # each time tools are offered, so a tool added to it later is included.
@@ -273,7 +279,7 @@ class Agent:
             if unknown:
                 raise ValueError(
                     f"Agent '{self.name}': allowed_tools names {unknown} not in its tools "
-                    f"({sorted(known)}); built-ins are always available and need no entry"
+                    f"({sorted(known)}); built-ins are chosen with builtins="
                 )
 
     def to_registration(self) -> dict:

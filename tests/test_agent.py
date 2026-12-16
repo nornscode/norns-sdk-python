@@ -214,3 +214,18 @@ def test_input_policy_goes_in_model_config_only_when_set():
 
     with pytest.raises(ValueError, match="input_policy"):
         Agent(name="typo", input_policy="steering")
+
+
+def test_builtins_go_in_the_tools_policy_without_making_an_allowlist():
+    from norns.client import agent_body
+
+    body = agent_body(Agent(name="public", builtins=["ask_human"]))
+    assert body["model_config"]["tools"] == {"builtins": ["ask_human"]}
+
+    body = agent_body(Agent(name="quiet", builtins=[]))
+    assert body["model_config"]["tools"] == {"builtins": []}
+
+    body = agent_body(Agent(name="coder", packs=["coding"], builtins=["wait"]))
+    assert body["model_config"]["tools"] == {"mode": "allowlist", "allowed_tools": [], "packs": ["coding"], "builtins": ["wait"]}
+
+    assert "tools" not in agent_body(Agent(name="default"))["model_config"]
