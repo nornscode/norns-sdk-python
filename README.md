@@ -135,6 +135,23 @@ client.record_outcome(run_id, "performed", score=4.5, text="214 likes", key=f"po
 client.list_runs(outcome="performed")   # or "any", "none"
 ```
 
+## Goals
+
+A goal is what one subagent works toward over many runs: a target, checks
+that say it is done, an optional metric, milestones and a status note. While
+it is active, the worker puts it in the subagent's prompt, and the subagent
+gets `goal_read`, `goal_update` and `milestone_complete`.
+
+```python
+goal = client.create_goal(
+    "goodhype", "growth-daily", "Reach 1,000 followers", "1,000 followers in 30 days.",
+    metric={"name": "followers", "target": 1000}, budget_usd=150,
+    milestones=[{"title": "First 100", "check": "followers >= 100"}],
+)
+client.update_goal("goodhype", goal["id"], status="paused")
+client.goal_entries("goodhype", goal["id"], kind="note")
+```
+
 ## Pause and spend caps
 
 These act on the server's Agent (the app, e.g. `"pls"`), not one subagent.

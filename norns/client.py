@@ -1539,6 +1539,75 @@ class NornsClient:
         resp = self._request("GET", f"/api/v2/runs/{_segment(run_id)}/outcomes")
         return resp.json()["data"]
 
+    # --- Goals ---
+
+    def create_goal(
+        self,
+        agent: str,
+        subagent: str,
+        title: str,
+        target: str,
+        *,
+        done_when: list[str] | None = None,
+        metric: dict | None = None,
+        deadline: str | None = None,
+        budget_usd: float | None = None,
+        status_note: str | None = None,
+        milestones: list[dict] | None = None,
+    ) -> dict:
+        """Give a subagent a goal to work toward over many runs. While it is
+        active, every run of that subagent carries it in its prompt and may
+        update its status note, record the ``metric`` and complete
+        ``milestones`` (``[{"title", "check", "due_at"}]``). ``metric`` is
+        ``{"name", "unit", "target", "direction": "up" | "down"}``. One open
+        goal per subagent.
+
+        Example:
+            client.create_goal(
+                "goodhype", "growth-daily", "Reach 1,000 followers",
+                "The account has 1,000 followers in 30 days.",
+                metric={"name": "followers", "target": 1000},
+                deadline="2027-01-15T00:00:00Z", budget_usd=150,
+                milestones=[{"title": "First 100", "check": "followers >= 100"}],
+            )
+        """
+        body: dict = {"subagent": subagent, "title": title, "target": target}
+        optional = {
+            "done_when": done_when,
+            "metric": metric,
+            "deadline": deadline,
+            "budget_usd": budget_usd,
+            "status_note": status_note,
+            "milestones": milestones,
+        }
+        body.update({k: v for k, v in optional.items() if v is not None})
+        resp = self._request("POST", f"/api/v2/agents/{_segment(agent)}/goals", json=body)
+        return resp.json()["data"]
+
+    def list_goals(self, agent: str, *, status: str | None = None) -> list[dict]:
+        """The Agent's goals, newest first; ``status`` filters (comma-separated for several)."""
+        params = {"status": status} if status else None
+        resp = self._request("GET", f"/api/v2/agents/{_segment(agent)}/goals", params=params)
+        return resp.json()["data"]
+
+    def get_goal(self, agent: str, goal_id: int) -> dict:
+        """One goal in full: milestones, status note, metric readings, spend and recent changes."""
+        resp = self._request("GET", f"/api/v2/agents/{_segment(agent)}/goals/{_segment(goal_id)}")
+        return resp.json()["data"]
+
+    def update_goal(self, agent: str, goal_id: int, **changes) -> dict:
+        """Change a goal as a person: any field, ``status`` (``"paused"``,
+        ``"active"``, ``"abandoned"``, ``"done"``), ``add_milestones`` or
+        ``drop_milestones`` (ids)."""
+        resp = self._request("PATCH", f"/api/v2/agents/{_segment(agent)}/goals/{_segment(goal_id)}", json=changes)
+        return resp.json()["data"]
+
+    def goal_entries(self, agent: str, goal_id: int, *, kind: str | None = None, limit: int | None = None) -> list[dict]:
+        """A goal's log, newest first: notes, metric readings, milestones, status changes."""
+        params = {k: v for k, v in {"kind": kind, "limit": limit}.items() if v is not None} or None
+        resp = self._request("GET", f"/api/v2/agents/{_segment(agent)}/goals/{_segment(goal_id)}/entries", params=params)
+        return resp.json()["data"]
+
     def get_events(self, run_id: int) -> list[EventResponse]:
         """Get the event log for a run."""
         resp = self._request("GET", f"/api/v2/runs/{_segment(run_id)}/events")
@@ -1695,15 +1764,72 @@ TOOL_RESULT_CAP = 200
 
 def _compose_system_prompt(task: dict) -> str:
     """The prompt the model sees: the def's prompt verbatim, then the
-    conversation summary and the date the orchestrator put in the envelope."""
+    subagent's goal, the conversation summary and the date the orchestrator
+    put in the envelope."""
     prompt = task.get("system_prompt") or ""
     summary = task.get("summary")
     date = task.get("date")
+    goal = task.get("goal")
+    if isinstance(goal, dict) and goal:
+        prompt += "\n\n" + _render_goal(goal)
     if isinstance(summary, str) and summary:
         prompt += "\n\nSummary of earlier conversation: " + summary
     if date:
         prompt += f"\n\nCurrent date: {date}."
     return prompt
+
+
+def _render_goal(goal: dict) -> str:
+    """The subagent's active goal (core's `goal` envelope field) as prompt
+    text. Core sends data only; the wording lives here."""
+    lines = [f"## Your goal: {goal.get('title', '')}"]
+    if goal.get("target"):
+        lines.append(f"Target: {goal['target']}")
+    done_when = goal.get("done_when") or []
+    if done_when:
+        lines.append("Done when:")
+        lines.extend(f"- {check}" for check in done_when)
+    metric = goal.get("metric")
+    if isinstance(metric, dict) and metric.get("name"):
+        better = "lower" if metric.get("direction") == "down" else "higher"
+        unit = f" {metric['unit']}" if metric.get("unit") else ""
+        text = f"Metric: {metric['name']}{unit}, {better} is better"
+        if metric.get("target") is not None:
+            text += f", target {_num(metric['target'])}"
+        value = metric.get("value")
+        text += f", latest reading {_num(value)}" if value is not None else ", no reading yet"
+        lines.append(text + ".")
+    if goal.get("deadline"):
+        lines.append(f"Deadline: {goal['deadline']}.")
+    budget = goal.get("budget")
+    if isinstance(budget, dict) and budget.get("usd") is not None:
+        lines.append(f"Budget: ${_num(budget['usd'])} for the whole goal (goal_read shows spend so far).")
+    milestones = goal.get("milestones") or []
+    if milestones:
+        lines.append("Milestones:")
+        for m in milestones:
+            mark = "x" if m.get("status") == "done" else " "
+            text = f"- [{mark}] #{m.get('id')} {m.get('title', '')}"
+            if m.get("check") and m.get("status") != "done":
+                text += f" (check: {m['check']})"
+            if m.get("due_at") and m.get("status") != "done":
+                text += f" (due {m['due_at'][:10]})"
+            lines.append(text)
+    note = goal.get("status_note")
+    lines.append(f"Status note (v{goal.get('note_version', 0)}): {note}" if note else "Status note: none yet.")
+    lines.append(
+        "Work toward this goal across runs. Keep the status note current with goal_update "
+        "(where things stand, what you learned, what is next) so the next run can pick up from it, "
+        "record the metric when you measure it, and complete a milestone with milestone_complete "
+        "only once its check passes, with the evidence."
+    )
+    return "\n".join(lines)
+
+
+def _num(value) -> str:
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return str(value)
 
 
 def _render_message(msg: dict) -> dict:

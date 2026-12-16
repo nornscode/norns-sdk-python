@@ -391,3 +391,37 @@ def test_llm_call_caches_system_prompt_and_tail(monkeypatch):
         {"location": "message", "role": "system"},
         {"location": "message", "index": 3},
     ]
+
+
+def test_compose_system_prompt_renders_the_goal_before_the_summary():
+    goal = {
+        "id": 1,
+        "title": "Reach 1,000 followers",
+        "target": "1,000 followers in 30 days.",
+        "done_when": ["Profile shows at least 1,000 followers"],
+        "metric": {"name": "followers", "target": 1000, "direction": "up", "value": 236.0},
+        "deadline": "2027-01-06T00:00:00Z",
+        "budget": {"usd": 150.0},
+        "milestones": [
+            {"id": 4, "title": "First 100", "status": "done", "check": "followers >= 100"},
+            {"id": 5, "title": "First 500", "status": "pending", "check": "followers >= 500", "due_at": "2026-12-27T00:00:00Z"},
+        ],
+        "status_note": "Replies beat posts.",
+        "note_version": 3,
+    }
+    prompt = _compose_system_prompt({"system_prompt": "You grow accounts.", "goal": goal, "summary": "Earlier."})
+
+    assert prompt.startswith("You grow accounts.\n\n## Your goal: Reach 1,000 followers\n")
+    assert "- Profile shows at least 1,000 followers" in prompt
+    assert "Metric: followers, higher is better, target 1000, latest reading 236." in prompt
+    assert "Budget: $150 for the whole goal" in prompt
+    assert "- [x] #4 First 100\n" in prompt
+    assert "- [ ] #5 First 500 (check: followers >= 500) (due 2026-12-27)" in prompt
+    assert "Status note (v3): Replies beat posts." in prompt
+    assert prompt.index("## Your goal") < prompt.index("Summary of earlier conversation: Earlier.")
+
+
+def test_compose_system_prompt_goal_without_extras():
+    prompt = _compose_system_prompt({"system_prompt": "S", "goal": {"title": "T", "target": "Do it", "milestones": []}})
+    assert "Status note: none yet." in prompt
+    assert "Metric" not in prompt
