@@ -196,10 +196,12 @@ class Agent:
     # those.
     allowed_tools: list[str] | None = None
     # The Norns built-ins this agent is offered, by name: ask_human, wait,
-    # launch_agent, list_agents, list_runs, inspect_run, history_describe,
+    # launch_agent, list_agents, inspect_run, history_describe,
     # history_search, history_query, schedule, list_schedules,
-    # cancel_schedule. None offers every one; [] offers none. The server
-    # also refuses a call to one left out, so a model can't name its way in.
+    # cancel_schedule, and ask_agent (ask another Agent through a grant).
+    # None offers every one except ask_agent, which an agent gets only by
+    # naming it; [] offers none. The server also refuses a call to one left
+    # out, so a model can't name its way in.
     builtins: list[str] | None = None
     # Packs whose tools this agent is offered, alongside allowed_tools. Any
     # worker's packs, not only this one's: a pack is resolved on the server
