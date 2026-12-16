@@ -212,22 +212,16 @@ def test_caller_rules_go_in_model_config_beside_the_allowlist():
     assert body["model_config"]["tools"]["caller_rules"] == rules
 
 
-def test_a_tool_declares_credentials_and_reads_the_callers_token():
-    from norns import credential, credentials
-
-    seen = []
-
-    @tool(credentials=["google"])
+def test_a_tool_declares_the_credentials_it_uses():
+    @tool(credentials=["gmail"])
     def search_my_mail(query: str) -> str:
         """Search the caller's mail."""
-        seen.append((credential("google"), credential("github"), credentials()))
         return "ok"
 
-    assert search_my_mail.to_registration()["credentials"] == ["google"]
+    @tool
+    def plain() -> str:
+        """Plain."""
+        return "ok"
 
-    google = {"access_token": "ya29.x", "identity": "dana@example.com"}
-    task = {"tool_name": "search_my_mail", "input": {"query": "q"}, "run_id": 7, "credentials": {"google": google}}
-    asyncio.run(_worker()._handle_tool_task(task, {"search_my_mail": search_my_mail}))
-
-    assert seen == [("ya29.x", None, {"google": google})]
-    assert credential("google") is None
+    assert search_my_mail.to_registration()["credentials"] == ["gmail"]
+    assert "credentials" not in plain.to_registration()

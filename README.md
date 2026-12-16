@@ -125,6 +125,30 @@ if result.is_waiting:
 
 `wait=True` returns as soon as the agent parks — it's waiting on you, so it won't progress on its own. Sending the agent another message answers the question too, which is usually what a chat or Slack client wants; `reply()` targets one specific run.
 
+## Outcomes
+
+Record how a run turned out, any time after it. The agent's history tools
+see outcomes, so it can look up what worked.
+
+```python
+client.record_outcome(run_id, "performed", score=4.5, text="214 likes", key=f"post-{post_id}")
+client.list_runs(outcome="performed")   # or "any", "none"
+```
+
+## Pause and spend caps
+
+These act on the server's Agent (the app, e.g. `"pls"`), not one subagent.
+
+```python
+client.pause("pls")                     # cancels runs under way, holds new messages
+client.resume("pls")                    # delivers what was held
+client.set_spend_caps("pls", hourly_usd=2, daily_usd=20)   # None removes a cap
+client.spend("pls")                     # this hour's and today's spend against the caps
+```
+
+Over a cap, the run fails with `budget_exceeded` and the Agent pauses until
+the hour or day ends. Setting caps needs a key over every Agent.
+
 ## Tools
 
 The `@tool` decorator infers JSON Schema from type hints. The docstring becomes the tool description the LLM sees.
@@ -209,7 +233,7 @@ agent = Agent(
     max_tokens=8192,                 # ceiling on one response
     allowed_tools=["search"],        # offer only these of its tools (default: every tool)
     packs=["coding"],                # and every tool in these packs
-    builtins=["ask_human"],          # only these Norns built-ins (default: all)
+    builtins=["ask_human"],          # only these Norns built-ins (default: all but ask_agent)
     subagents={"mode": "disabled"},  # launch_agent / list_agents policy (default: open)
 )
 ```
@@ -248,12 +272,33 @@ An agent's `tools` are what the worker serves, not what the agent is
 offered: Norns offers every tool registered in the tenant unless
 `allowed_tools` narrows it, so set it on any agent that should see less.
 Naming a tool that isn't in `tools` raises. Norns' built-ins (`ask_human`,
-`wait`, `launch_agent`, `list_agents`, `list_runs`, `inspect_run`, the
-`history_*` tools and the `schedule` tools) are not in `allowed_tools`:
-every agent gets all of them unless `builtins` names the ones it gets.
-`builtins=[]` gives it none. Give an agent that talks to people other than
-its owner only what it needs, since `list_runs`, `inspect_run` and the
-history tools read every run of the Agent.
+`wait`, `launch_agent`, `list_agents`, `inspect_run`, the `history_*` tools
+and the `schedule` tools) are not in `allowed_tools`: every agent gets all
+of them unless `builtins` names the ones it gets. `builtins=[]` gives it
+none. Give an agent that talks to people other than its owner only what it
+needs, since `inspect_run` and the history tools read every run of the
+Agent. `ask_agent` is the exception: an agent gets it only by naming it.
+
+### Asking another Agent
+
+One Agent can ask another with `ask_agent`, at a door the other declares
+and only once the other granted it:
+
+```python
+# Sam's Agent: a door, and permission for the family Agent to use it.
+norns.run([sam, sam_family], realm="sam", doors={"family": "sam-family"})
+client.grant("sam", "family", door="family")
+
+# The family Agent's manager gets the built-in by naming it.
+manager = Agent(name="family-manager", builtins=["ask_agent", "ask_human"], ...)
+```
+
+The asking run waits for the answer (default deadline 4 hours,
+`deadline_minutes` up to 7 days). The result says `answered`, `declined`
+(the door's run was cancelled), `no_grant`, `timed_out` or `failed`. In
+the door's tools, `current_caller()` is the asking agent (`kind: "agent"`,
+`via: "ask"`, `agent: "family"`), and `acting_for()` is whoever the asking
+run acts for.
 
 `subagents` governs the last two: `mode` is `"open"`, `"allowlist"` (with
 `allowed_agents`) or `"disabled"`; `allow_list_agents` permits
@@ -341,26 +386,40 @@ Agent(
 A refused tool is not offered to the model, and a call to it is denied.
 Needs Norns with run callers (norns PR 125).
 
+### Secrets your tools use without holding them
 
-### Personal sign-ins
-
-A tool that should act with the caller's own account (their Gmail, their
-calendar) declares it, and reads that person's access token:
+Keep an API secret in Norns as a credential (dashboard: Credentials, or
+`POST /api/v2/credentials`) with the hosts it may be sent to. Name it on the
+agent, and each tool call gets a short-lived stand-in for it. Put the
+stand-in where the secret would go and send the request through the
+gateway; Norns swaps the real secret in on the way out:
 
 ```python
-from norns import credential, tool
+import httpx
+import norns
 
-@tool(credentials=["google"])
-def search_my_mail(query: str) -> str:
-    """Search the caller's Gmail."""
-    token = credential("google")
-    ...
+@norns.tool
+def open_issue(repo: str, title: str) -> str:
+    """Open a GitHub issue."""
+    r = httpx.post(
+        norns.gateway_url("api.github.com", f"/repos/{repo}/issues"),
+        headers={"Authorization": f"Bearer {norns.credential('github')}"},
+        json={"title": title},
+    )
+    return r.text
+
+Agent(name="coder", tools=[open_issue], credentials=["github"])
 ```
 
-The app (`google`) is registered on the server (`POST /api/v2/oauth/providers`).
-If the person hasn't signed in, the server doesn't call the tool: it asks them
-for it with a sign-in link and the run continues once they have. Refresh
-tokens stay on the server.
+`norns.credential(name)` is None when the agent doesn't name it or its
+Agent may not use it. Stand-ins expire with the tool call and work only
+against the credential's hosts; every call is logged on the run.
+
+An OAuth credential (`oauth_provider: "google"`) stands for the token of
+whoever the run acts for: each person signs their own account in. Declare it
+on the tool, `@norns.tool(credentials=["gmail"])`, and when that person
+hasn't signed in yet Norns asks them with a sign-in link before calling the
+tool, then carries on once they have.
 
 ## Connections
 

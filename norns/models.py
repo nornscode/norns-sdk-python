@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 @dataclass
@@ -42,6 +42,11 @@ class RunResponse:
     # Set when a newer message took over (input policy "steer"): the run that
     # will answer instead. None under "interrupt", or for any other run.
     superseded_by_run_id: int | None = None
+    # Who the run acts for, as the server verified it (see current_caller()).
+    # Empty for runs from servers that predate callers.
+    caller: dict = field(default_factory=dict)
+    # How the run turned out, oldest first (see NornsClient.record_outcome).
+    outcomes: list[dict] = field(default_factory=list)
 
     @property
     def is_waiting(self) -> bool:

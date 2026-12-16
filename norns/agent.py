@@ -22,10 +22,10 @@ class ToolDef:
     # related tools ("coding"). An Agent can allow a whole pack with
     # `packs=[...]`. A label only; calls still go by tool name.
     pack: str | None = None
-    # Personal sign-ins this tool acts with ("google"): Norns hands it the
-    # access token of the person the run acts for (read it with
-    # `credential("google")`), and asks that person to sign in first when
-    # they have not. The apps are registered on the server.
+    # The credentials this tool uses (Norns.Credentials names, the same ones
+    # the agent lists in `Agent(credentials=[...])`). Optional: for an OAuth
+    # credential, it lets Norns check the person the run acts for has signed
+    # in before calling the tool, and ask them to if not.
     credentials: list[str] = field(default_factory=list)
 
     def __post_init__(self):
@@ -88,10 +88,11 @@ def tool(
             '''Open a pull request.'''
             ...
 
-        @tool(credentials=["google"])
+        @tool(credentials=["gmail"])
         def search_my_mail(query: str) -> str:
             '''Search the caller's Gmail.'''
-            token = credential("google")  # that person's, never anyone else's
+            # A stand-in the gateway swaps for that person's token.
+            headers = {"Authorization": f"Bearer {credential('gmail')}"}
             ...
     """
 
@@ -211,10 +212,12 @@ class Agent:
     # those.
     allowed_tools: list[str] | None = None
     # The Norns built-ins this agent is offered, by name: ask_human, wait,
-    # launch_agent, list_agents, list_runs, inspect_run, history_describe,
+    # launch_agent, list_agents, inspect_run, history_describe,
     # history_search, history_query, schedule, list_schedules,
-    # cancel_schedule. None offers every one; [] offers none. The server
-    # also refuses a call to one left out, so a model can't name its way in.
+    # cancel_schedule, and ask_agent (ask another Agent through a grant).
+    # None offers every one except ask_agent, which an agent gets only by
+    # naming it; [] offers none. The server also refuses a call to one left
+    # out, so a model can't name its way in.
     builtins: list[str] | None = None
     # Packs whose tools this agent is offered, alongside allowed_tools. Any
     # worker's packs, not only this one's: a pack is resolved on the server
@@ -233,6 +236,11 @@ class Agent:
     # never in a shared channel:
     #   caller_rules=[{"tools": ["gmail_*"], "callers": ["owner", "trigger"], "shared": False}]
     caller_rules: list[dict] | None = None
+    # Credentials (secrets kept by Norns) this agent's tool calls get
+    # stand-ins for, by name. A tool reads one with norns.credential(name)
+    # and sends its request through norns.gateway_url(host); the secret
+    # itself never reaches this worker.
+    credentials: list[str] | None = None
     # Sub-agent policy, sent as-is: {"mode": "open" | "allowlist" |
     # "disabled", "allowed_agents": [names], "allow_list_agents": bool,
     # "max_depth": int}. None leaves the server's default (open, depth 3).

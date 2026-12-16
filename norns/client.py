@@ -214,9 +214,12 @@ def _segment(value: int | str) -> str:
     return quote(text, safe="")
 
 
+_UNSET = object()
+
 _current_run: ContextVar[int | None] = ContextVar("norns_current_run", default=None)
 _current_caller: ContextVar[dict | None] = ContextVar("norns_current_caller", default=None)
 _current_credentials: ContextVar[dict | None] = ContextVar("norns_current_credentials", default=None)
+_current_gateway: ContextVar[str | None] = ContextVar("norns_current_gateway", default=None)
 
 
 def current_run_id() -> int | None:
@@ -252,22 +255,34 @@ def acting_for() -> dict | None:
 
 
 def credential(name: str) -> str | None:
-    """The access token for personal sign-in ``name`` ("google") of the person
-    the serving run acts for, or None outside a tool or when the tool did not
-    declare it with ``@tool(credentials=[...])``.
+    """The stand-in for credential ``name`` in the serving tool call, or None.
 
-    The server refreshes it before handing it over and keeps the refresh
-    token. When the person has not signed in, the server does not call the
-    tool at all: it asks them to sign in first.
+    Put it where the real secret would go (an ``Authorization`` header, an
+    API key header, a query parameter, Basic auth) and send the request to
+    ``gateway_url(host)`` instead of the API: Norns swaps in the secret for
+    the credential's hosts only. The stand-in is worthless anywhere else and
+    expires with the tool call. None when the agent doesn't name the
+    credential (``Agent(credentials=[...])``), this Agent may not use it, or
+    the server predates credentials.
     """
-    cred = (_current_credentials.get() or {}).get(name)
-    return cred.get("access_token") if isinstance(cred, dict) else None
+    credentials = _current_credentials.get() or {}
+    return credentials.get(name)
 
 
-def credentials() -> dict:
-    """Every personal sign-in the serving tool call was given, by name:
-    ``{"google": {"access_token", "expires_at", "identity", "scopes"}}``."""
-    return dict(_current_credentials.get() or {})
+def gateway_url(host: str, path: str = "") -> str:
+    """The gateway address for ``host``: use it as an API client's base URL.
+
+    ``gateway_url("api.github.com")`` is ``<norns url>/gateway/api.github.com``;
+    a request there goes on to ``https://api.github.com`` with the stand-ins
+    on it replaced by their secrets. Only inside a tool call.
+    """
+    base = _current_gateway.get()
+    if base is None:
+        raise RuntimeError("gateway_url() is only available inside a tool call")
+    host = host.strip().lower()
+    if not host or "/" in host or host.startswith("http"):
+        raise ValueError(f"gateway_url takes a bare host like 'api.github.com', got {host!r}")
+    return f"{base}/{host}" + (("/" + path.lstrip("/")) if path else "")
 
 
 def agent_body(agent: Agent) -> dict:
@@ -296,6 +311,8 @@ def agent_body(agent: Agent) -> dict:
         model_config.setdefault("tools", {})["owners"] = list(agent.owners)
     if agent.caller_rules is not None:
         model_config.setdefault("tools", {})["caller_rules"] = [dict(r) for r in agent.caller_rules]
+    if agent.credentials is not None:
+        model_config.setdefault("tools", {})["credentials"] = list(agent.credentials)
     if agent.subagents is not None:
         model_config["subagents"] = agent.subagents
     if agent.subagent_conversation is not None:
@@ -316,15 +333,32 @@ def agent_body(agent: Agent) -> dict:
     return body
 
 
-def definition_body(agents: list[Agent], channels: dict[str, list[str]] | list[dict] | None = None, name: str | None = None) -> dict:
+def definition_body(
+    agents: list[Agent],
+    channels: dict[str, list[str]] | list[dict] | None = None,
+    name: str | None = None,
+    doors: dict[str, str] | list[dict] | None = None,
+) -> dict:
     """The body of PUT /api/v2/agents/:agent."""
     body: dict[str, Any] = {
         "subagents": [agent_body(a) for a in agents],
         "channels": _channels_body(channels),
     }
+    if doors:
+        body["doors"] = _doors_body(doors)
     if name is not None:
         body["name"] = name
     return body
+
+
+def _doors_body(doors) -> list[dict]:
+    """Doors as a dict of door name to the agent that answers there
+    (`{"family": "pls-family"}`), or a list of `{"name", "subagent"}` maps.
+    Another Agent asks at a door with `ask_agent`, once this Agent granted
+    it (`NornsClient.grant`)."""
+    if isinstance(doors, dict):
+        return [{"name": n, "subagent": sub} for n, sub in doors.items()]
+    return [dict(d) for d in doors]
 
 
 def _channels_body(channels) -> list[dict]:
@@ -434,6 +468,7 @@ class Norns:
         channels: dict[str, list[str]] | list[dict] | None = None,
         connectors: list | None = None,
         serve_agents: str | list | None = None,
+        doors: dict[str, str] | list[dict] | None = None,
     ):
         """Connect as a worker, register the agent, and handle tasks until
         told to stop.
@@ -448,8 +483,9 @@ class Norns:
         in one call (see `NornsClient.define`): each push that changes
         something is a new version, and agents an earlier push declared but
         this one drops are archived. `channels` names the ways in, each to
-        the agents it reaches. Without it, each agent is created or updated
-        on its own, as before.
+        the agents it reaches. `doors` names the agents other Agents may ask
+        (`{"family": "pls-family"}`, see `NornsClient.grant`). Without
+        `realm`, each agent is created or updated on its own, as before.
 
         Auto-creates the agent via REST if it doesn't exist yet.
         This blocks — like a Temporal worker.
@@ -505,7 +541,7 @@ class Norns:
                 "Register the agent definitions with a tenant key."
             )
         elif realm is not None:
-            self._push_definition(realm, agents, channels)
+            self._push_definition(realm, agents, channels, doors)
         else:
             for a in agents:
                 self._ensure_agent(a)
@@ -603,10 +639,16 @@ class Norns:
         )
         future.result(timeout=10)
 
-    def _push_definition(self, realm: str, agents: list[Agent], channels: dict[str, list[str]] | list[dict] | None):
+    def _push_definition(
+        self,
+        realm: str,
+        agents: list[Agent],
+        channels: dict[str, list[str]] | list[dict] | None,
+        doors: dict[str, str] | list[dict] | None = None,
+    ):
         headers = {"Authorization": f"Bearer {self.api_key}"}
         with httpx.Client(base_url=self.url, headers=headers) as client:
-            resp = client.put(f"/api/v2/agents/{_segment(realm)}", json=definition_body(agents, channels))
+            resp = client.put(f"/api/v2/agents/{_segment(realm)}", json=definition_body(agents, channels, doors=doors))
             resp.raise_for_status()
             data = resp.json()["data"]
         if data.get("changed"):
@@ -1066,7 +1108,8 @@ class Norns:
         # so sync handlers see it too.
         token = _current_run.set(task.get("run_id"))
         caller_token = _current_caller.set(task.get("caller"))
-        credentials_token = _current_credentials.set(task.get("credentials"))
+        credentials_token = _current_credentials.set(task.get("credentials") or {})
+        gateway_token = _current_gateway.set(f"{self.url}/gateway")
         try:
             # Run the handler — support both sync and async
             if asyncio.iscoroutinefunction(tool.handler):
@@ -1085,6 +1128,7 @@ class Norns:
             _current_run.reset(token)
             _current_caller.reset(caller_token)
             _current_credentials.reset(credentials_token)
+            _current_gateway.reset(gateway_token)
 
     def _remember(self, key: str | None, result: dict) -> dict:
         if key:
@@ -1136,6 +1180,8 @@ def _parse_run(data: dict) -> RunResponse:
         inserted_at=data["inserted_at"],
         waiting_for=WaitingFor.from_dict(data.get("waiting_for")),
         superseded_by_run_id=data.get("superseded_by_run_id"),
+        caller=data.get("caller") or {},
+        outcomes=data.get("outcomes") or [],
     )
 
 
@@ -1307,6 +1353,7 @@ class NornsClient:
         *,
         channels: dict[str, list[str]] | list[dict] | None = None,
         name: str | None = None,
+        doors: dict[str, str] | list[dict] | None = None,
     ) -> dict:
         """Declare a realm's agents in one call, as its next version.
 
@@ -1315,12 +1362,83 @@ class NornsClient:
         names the ways in, each to the agents it reaches:
         `{"signal": ["fulla"], "web": ["fulla-public"]}`. A key for all
         realms creates the realm if `realm` is a new slug (named `name`).
+        `doors` names the agents other Agents may ask with `ask_agent`:
+        `{"family": "pls-family"}`.
 
         Returns the server's answer: version, changed, diff, summary, kept
         and agents.
         """
-        body = definition_body(_agent_list(agents), channels, name)
+        body = definition_body(_agent_list(agents), channels, name, doors)
         resp = self._request("PUT", f"/api/v2/agents/{_segment(realm)}", json=body)
+        return resp.json()["data"]
+
+    # --- Grants: who may ask whom ---
+
+    def grant(self, agent: str, from_agent: str, door: str, *, expires_at: str | None = None) -> dict:
+        """Let `from_agent` ask `agent` at `door` (one of `agent`'s declared
+        doors). Made with a key that can see `agent`: the Agent being asked
+        decides. `expires_at` is an ISO 8601 time."""
+        body: dict[str, Any] = {"from": from_agent, "door": door}
+        if expires_at is not None:
+            body["expires_at"] = expires_at
+        resp = self._request("POST", f"/api/v2/agents/{_segment(agent)}/grants", json=body)
+        return resp.json()["data"]
+
+    def list_grants(self, agent: str) -> dict:
+        """`agent`'s doors, who may ask it (`incoming`) and whom it may ask
+        (`outgoing`)."""
+        resp = self._request("GET", f"/api/v2/agents/{_segment(agent)}/grants")
+        return resp.json()["data"]
+
+    def revoke_grant(self, agent: str, grant_id: int) -> None:
+        """Revoke a grant on `agent`, by the id `grant` or `list_grants` gave."""
+        self._request("DELETE", f"/api/v2/agents/{_segment(agent)}/grants/{_segment(grant_id)}")
+
+    # --- Agent controls ---
+
+    def pause(self, agent: int | str) -> dict:
+        """Pause an Agent (the server's Agent: an app such as "pls", by slug
+        or id). Runs under way are cancelled; messages and hook deliveries
+        that arrive meanwhile are held, and schedules skip. Returns the
+        Agent, with ``paused``."""
+        resp = self._request("POST", f"/api/v2/agents/{_segment(agent)}/pause")
+        return resp.json()["data"]
+
+    def resume(self, agent: int | str) -> dict:
+        """Resume a paused Agent. What was held while it was paused is
+        delivered now."""
+        resp = self._request("POST", f"/api/v2/agents/{_segment(agent)}/resume")
+        return resp.json()["data"]
+
+    def spend(self, agent: int | str) -> dict:
+        """This UTC hour's and today's spend for an Agent, against its caps:
+        ``{"hourly": {"spent_usd", "cap_usd", "resets_at", "unpriced"},
+        "daily": {...}, "paused": bool}``. Dollars are decimal strings;
+        ``unpriced`` lists usage on models with no price, which caps don't
+        count."""
+        resp = self._request("GET", f"/api/v2/agents/{_segment(agent)}/spend")
+        return resp.json()["data"]
+
+    def set_spend_caps(
+        self,
+        agent: int | str,
+        *,
+        hourly_usd: str | float | None | object = _UNSET,
+        daily_usd: str | float | None | object = _UNSET,
+    ) -> dict:
+        """Cap an Agent's model spend in dollars per UTC hour and day. A cap
+        left out is unchanged; ``None`` removes it. Over a cap, the run
+        fails ``budget_exceeded`` and the Agent pauses until the window
+        ends. Needs a key over every Agent.
+
+            client.set_spend_caps("pls", daily_usd="20")
+        """
+        caps: dict = {}
+        if hourly_usd is not _UNSET:
+            caps["hourly_usd"] = None if hourly_usd is None else str(hourly_usd)
+        if daily_usd is not _UNSET:
+            caps["daily_usd"] = None if daily_usd is None else str(daily_usd)
+        resp = self._request("PATCH", f"/api/v2/agents/{_segment(agent)}", json={"spend_caps": caps})
         return resp.json()["data"]
 
     # --- Run Inspection ---
@@ -1335,6 +1453,7 @@ class NornsClient:
         limit: int = 50,
         status: str | None = None,
         agent_id: int | None = None,
+        outcome: str | None = None,
     ) -> list[RunResponse]:
         """List the tenant's runs, most recent first.
 
@@ -1348,8 +1467,13 @@ class NornsClient:
         ``status`` and ``agent_id`` are sent to the server, which filters
         before applying ``limit``. (A Norns older than the filters ignores
         them, so the page is filtered here as well.)
+
+        ``outcome`` keeps runs whose newest outcome has that label, or
+        ``"any"`` (has one) or ``"none"`` (has none).
         """
         params: dict = {"limit": limit}
+        if outcome is not None:
+            params["outcome"] = outcome
         if status is not None:
             params["status"] = status
         if agent_id is not None:
@@ -1631,9 +1755,32 @@ def _render_kind(kind: str, data: dict, content) -> str:
         return json.dumps({"run_id": data.get("run_id"), "status": "failed", "error": content or ""})
     if kind == "list_agents":
         return json.dumps(data.get("agents") or [])
+    if kind.startswith("ask_"):
+        return _render_ask(kind[4:], data, content)
     if content in (None, ""):
         return _encode(data)
     return _encode(content)
+
+
+def _render_ask(status: str, data: dict, content) -> str:
+    """An ask_agent result: how the ask ended, and the answer when there is one."""
+    agent = data.get("agent")
+    if status == "no_grant":
+        return f"Agent '{agent}' has not granted this agent access, so the question was not asked."
+    if status == "door_required":
+        return f"Agent '{agent}' can be asked at several doors; name one: {', '.join(data.get('doors') or [])}."
+    out: dict[str, Any] = {"status": status, "agent": agent, "door": data.get("door")}
+    if data.get("run_id") is not None:
+        out["run_id"] = data.get("run_id")
+    if status == "answered":
+        out["answer"] = content or ""
+    elif status == "declined":
+        out["note"] = "The agent's owner declined to answer."
+    elif status == "timed_out":
+        out["note"] = "No answer before the deadline."
+    elif status == "failed":
+        out["error"] = content or data.get("reason") or "failed"
+    return json.dumps(out)
 
 
 COMPACTION_INSTRUCTION = (
