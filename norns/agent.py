@@ -22,6 +22,11 @@ class ToolDef:
     # related tools ("coding"). An Agent can allow a whole pack with
     # `packs=[...]`. A label only; calls still go by tool name.
     pack: str | None = None
+    # The credentials this tool uses (Norns.Credentials names, the same ones
+    # the agent lists in `Agent(credentials=[...])`). Optional: for an OAuth
+    # credential, it lets Norns check the person the run acts for has signed
+    # in before calling the tool, and ask them to if not.
+    credentials: list[str] = field(default_factory=list)
 
     def __post_init__(self):
         if self.pack is not None and not _PACK_NAME.match(self.pack):
@@ -40,6 +45,8 @@ class ToolDef:
         }
         if self.pack is not None:
             registration["pack"] = self.pack
+        if self.credentials:
+            registration["credentials"] = list(self.credentials)
         return registration
 
 
@@ -61,6 +68,7 @@ def tool(
     description: str | None = None,
     side_effect: bool = False,
     pack: str | None = None,
+    credentials: list[str] | None = None,
 ) -> ToolDef | Callable:
     """Decorator to define a tool from a function.
 
@@ -79,6 +87,13 @@ def tool(
         def open_pull_request(repo: str, branch: str) -> str:
             '''Open a pull request.'''
             ...
+
+        @tool(credentials=["gmail"])
+        def search_my_mail(query: str) -> str:
+            '''Search the caller's Gmail.'''
+            # A stand-in the gateway swaps for that person's token.
+            headers = {"Authorization": f"Bearer {credential('gmail')}"}
+            ...
     """
 
     def wrap(f: Callable) -> ToolDef:
@@ -93,6 +108,7 @@ def tool(
             handler=f,
             side_effect=side_effect,
             pack=pack,
+            credentials=list(credentials or []),
         )
 
     if fn is not None:

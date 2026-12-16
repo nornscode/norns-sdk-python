@@ -415,6 +415,12 @@ Agent(name="coder", tools=[open_issue], credentials=["github"])
 Agent may not use it. Stand-ins expire with the tool call and work only
 against the credential's hosts; every call is logged on the run.
 
+An OAuth credential (`oauth_provider: "google"`) stands for the token of
+whoever the run acts for: each person signs their own account in. Declare it
+on the tool, `@norns.tool(credentials=["gmail"])`, and when that person
+hasn't signed in yet Norns asks them with a sign-in link before calling the
+tool, then carries on once they have.
+
 ## Connections
 
 A connection (a Slack workspace, a Telegram bot) is set up once in Norns, on

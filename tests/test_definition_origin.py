@@ -210,3 +210,18 @@ def test_caller_rules_go_in_model_config_beside_the_allowlist():
     body = agent_body(Agent(name="pls", tools=[gmail_send], allowed_tools=["gmail_send"], caller_rules=rules))
     assert body["model_config"]["tools"]["mode"] == "allowlist"
     assert body["model_config"]["tools"]["caller_rules"] == rules
+
+
+def test_a_tool_declares_the_credentials_it_uses():
+    @tool(credentials=["gmail"])
+    def search_my_mail(query: str) -> str:
+        """Search the caller's mail."""
+        return "ok"
+
+    @tool
+    def plain() -> str:
+        """Plain."""
+        return "ok"
+
+    assert search_my_mail.to_registration()["credentials"] == ["gmail"]
+    assert "credentials" not in plain.to_registration()
