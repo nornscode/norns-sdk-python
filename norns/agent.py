@@ -218,6 +218,11 @@ class Agent:
     # never in a shared channel:
     #   caller_rules=[{"tools": ["gmail_*"], "callers": ["owner", "trigger"], "shared": False}]
     caller_rules: list[dict] | None = None
+    # Credentials (secrets kept by Norns) this agent's tool calls get
+    # stand-ins for, by name. A tool reads one with norns.credential(name)
+    # and sends its request through norns.gateway_url(host); the secret
+    # itself never reaches this worker.
+    credentials: list[str] | None = None
     # Sub-agent policy, sent as-is: {"mode": "open" | "allowlist" |
     # "disabled", "allowed_agents": [names], "allow_list_agents": bool,
     # "max_depth": int}. None leaves the server's default (open, depth 3).
