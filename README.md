@@ -341,6 +341,27 @@ Agent(
 A refused tool is not offered to the model, and a call to it is denied.
 Needs Norns with run callers (norns PR 125).
 
+
+### Personal sign-ins
+
+A tool that should act with the caller's own account (their Gmail, their
+calendar) declares it, and reads that person's access token:
+
+```python
+from norns import credential, tool
+
+@tool(credentials=["google"])
+def search_my_mail(query: str) -> str:
+    """Search the caller's Gmail."""
+    token = credential("google")
+    ...
+```
+
+The app (`google`) is registered on the server (`POST /api/v2/oauth/providers`).
+If the person hasn't signed in, the server doesn't call the tool: it asks them
+for it with a sign-in link and the run continues once they have. Refresh
+tokens stay on the server.
+
 ## Connections
 
 A connection (a Slack workspace, a Telegram bot) is set up once in Norns, on

@@ -22,6 +22,11 @@ class ToolDef:
     # related tools ("coding"). An Agent can allow a whole pack with
     # `packs=[...]`. A label only; calls still go by tool name.
     pack: str | None = None
+    # Personal sign-ins this tool acts with ("google"): Norns hands it the
+    # access token of the person the run acts for (read it with
+    # `credential("google")`), and asks that person to sign in first when
+    # they have not. The apps are registered on the server.
+    credentials: list[str] = field(default_factory=list)
 
     def __post_init__(self):
         if self.pack is not None and not _PACK_NAME.match(self.pack):
@@ -40,6 +45,8 @@ class ToolDef:
         }
         if self.pack is not None:
             registration["pack"] = self.pack
+        if self.credentials:
+            registration["credentials"] = list(self.credentials)
         return registration
 
 
@@ -61,6 +68,7 @@ def tool(
     description: str | None = None,
     side_effect: bool = False,
     pack: str | None = None,
+    credentials: list[str] | None = None,
 ) -> ToolDef | Callable:
     """Decorator to define a tool from a function.
 
@@ -79,6 +87,12 @@ def tool(
         def open_pull_request(repo: str, branch: str) -> str:
             '''Open a pull request.'''
             ...
+
+        @tool(credentials=["google"])
+        def search_my_mail(query: str) -> str:
+            '''Search the caller's Gmail.'''
+            token = credential("google")  # that person's, never anyone else's
+            ...
     """
 
     def wrap(f: Callable) -> ToolDef:
@@ -93,6 +107,7 @@ def tool(
             handler=f,
             side_effect=side_effect,
             pack=pack,
+            credentials=list(credentials or []),
         )
 
     if fn is not None:

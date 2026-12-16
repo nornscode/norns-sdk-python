@@ -216,6 +216,7 @@ def _segment(value: int | str) -> str:
 
 _current_run: ContextVar[int | None] = ContextVar("norns_current_run", default=None)
 _current_caller: ContextVar[dict | None] = ContextVar("norns_current_caller", default=None)
+_current_credentials: ContextVar[dict | None] = ContextVar("norns_current_credentials", default=None)
 
 
 def current_run_id() -> int | None:
@@ -248,6 +249,25 @@ def acting_for() -> dict | None:
     if isinstance(caller, dict) and caller.get("kind") == "agent" and isinstance(caller.get("for"), dict):
         return caller["for"]
     return caller
+
+
+def credential(name: str) -> str | None:
+    """The access token for personal sign-in ``name`` ("google") of the person
+    the serving run acts for, or None outside a tool or when the tool did not
+    declare it with ``@tool(credentials=[...])``.
+
+    The server refreshes it before handing it over and keeps the refresh
+    token. When the person has not signed in, the server does not call the
+    tool at all: it asks them to sign in first.
+    """
+    cred = (_current_credentials.get() or {}).get(name)
+    return cred.get("access_token") if isinstance(cred, dict) else None
+
+
+def credentials() -> dict:
+    """Every personal sign-in the serving tool call was given, by name:
+    ``{"google": {"access_token", "expires_at", "identity", "scopes"}}``."""
+    return dict(_current_credentials.get() or {})
 
 
 def agent_body(agent: Agent) -> dict:
@@ -1046,6 +1066,7 @@ class Norns:
         # so sync handlers see it too.
         token = _current_run.set(task.get("run_id"))
         caller_token = _current_caller.set(task.get("caller"))
+        credentials_token = _current_credentials.set(task.get("credentials"))
         try:
             # Run the handler — support both sync and async
             if asyncio.iscoroutinefunction(tool.handler):
@@ -1063,6 +1084,7 @@ class Norns:
         finally:
             _current_run.reset(token)
             _current_caller.reset(caller_token)
+            _current_credentials.reset(credentials_token)
 
     def _remember(self, key: str | None, result: dict) -> dict:
         if key:
