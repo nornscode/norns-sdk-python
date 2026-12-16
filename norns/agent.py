@@ -200,6 +200,18 @@ class Agent:
     # each time tools are offered, so a tool added to it later is included.
     # Setting it limits the agent to these packs plus allowed_tools.
     packs: list[str] | None = None
+    # Who counts as this agent's owner for caller_rules: callers written as
+    # "<kind>:<id>", e.g. "person:slack-acme:U123" (connection name and the
+    # sender's id) or "api:pls-web" (an API key's name).
+    owners: list[str] | None = None
+    # Rules on who may use which tools, by who the run acts for and where
+    # the request came from. Each rule: {"tools": [names or "prefix_*"],
+    # "callers": ["owner" | "person" | "agent" | "trigger" | "api" |
+    # "<kind>:<id>"], "shared": False}. "shared": False turns the tools off
+    # for requests from shared channels. Personal tools, owner only and
+    # never in a shared channel:
+    #   caller_rules=[{"tools": ["gmail_*"], "callers": ["owner", "trigger"], "shared": False}]
+    caller_rules: list[dict] | None = None
     # Sub-agent policy, sent as-is: {"mode": "open" | "allowlist" |
     # "disabled", "allowed_agents": [names], "allow_list_agents": bool,
     # "max_depth": int}. None leaves the server's default (open, depth 3).

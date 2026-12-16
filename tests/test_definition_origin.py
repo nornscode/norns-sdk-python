@@ -163,3 +163,50 @@ def test_an_unknown_role_is_refused():
 
     with pytest.raises(ValueError, match="role"):
         Agent(name="x", system_prompt="X.", role="helper")
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+def test_a_tool_sees_who_its_run_acts_for(asynchronous):
+    from norns import acting_for, current_caller
+
+    seen = []
+
+    def body():
+        seen.append((current_caller(), acting_for()))
+        return "ok"
+
+    if asynchronous:
+        @tool
+        async def whoami() -> str:
+            """Who."""
+            return body()
+    else:
+        @tool
+        def whoami() -> str:
+            """Who."""
+            return body()
+
+    dana = {"kind": "person", "id": "slack-acme:U2", "shared": True}
+    launched = {"kind": "agent", "id": "subagent:3", "for": dana}
+    task = {"tool_name": "whoami", "input": {}, "run_id": 41, "caller": launched}
+    asyncio.run(_worker()._handle_tool_task(task, {"whoami": whoami}))
+
+    assert seen == [(launched, dana)]
+    assert current_caller() is None
+
+
+def test_caller_rules_go_in_model_config_beside_the_allowlist():
+    from norns.client import agent_body
+
+    @tool
+    def gmail_send() -> str:
+        """Send."""
+        return "ok"
+
+    rules = [{"tools": ["gmail_*"], "callers": ["owner", "trigger"], "shared": False}]
+    body = agent_body(Agent(name="pls", tools=[gmail_send], owners=["person:slack-acme:U1"], caller_rules=rules))
+    assert body["model_config"]["tools"] == {"owners": ["person:slack-acme:U1"], "caller_rules": rules}
+
+    body = agent_body(Agent(name="pls", tools=[gmail_send], allowed_tools=["gmail_send"], caller_rules=rules))
+    assert body["model_config"]["tools"]["mode"] == "allowlist"
+    assert body["model_config"]["tools"]["caller_rules"] == rules

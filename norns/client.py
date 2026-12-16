@@ -215,6 +215,7 @@ def _segment(value: int | str) -> str:
 
 
 _current_run: ContextVar[int | None] = ContextVar("norns_current_run", default=None)
+_current_caller: ContextVar[dict | None] = ContextVar("norns_current_caller", default=None)
 
 
 def current_run_id() -> int | None:
@@ -224,6 +225,29 @@ def current_run_id() -> int | None:
     reads it, so a run a tool starts records the run that started it.
     """
     return _current_run.get()
+
+
+def current_caller() -> dict | None:
+    """Who the serving run acts for, or None outside a tool.
+
+    Stamped by the server from what it verified, never from a client field:
+    ``{"kind": "person" | "agent" | "trigger" | "api", "id": ..., ...}``. A
+    person from a channel has ``name``, ``connection``, ``channel`` and
+    ``shared`` (true unless it was a DM). An ``agent`` caller (a sub-agent's
+    run) carries ``for``, the caller its parent acted for; use
+    ``acting_for()`` for that. Empty dict for runs from servers that
+    predate callers.
+    """
+    return _current_caller.get()
+
+
+def acting_for() -> dict | None:
+    """The caller the serving run ultimately acts for: ``current_caller()``,
+    or for a sub-agent's run, the caller its parent acted for."""
+    caller = _current_caller.get()
+    if isinstance(caller, dict) and caller.get("kind") == "agent" and isinstance(caller.get("for"), dict):
+        return caller["for"]
+    return caller
 
 
 def agent_body(agent: Agent) -> dict:
@@ -246,6 +270,10 @@ def agent_body(agent: Agent) -> dict:
         model_config["tools"] = {"mode": "allowlist", "allowed_tools": list(agent.allowed_tools or [])}
         if agent.packs is not None:
             model_config["tools"]["packs"] = list(agent.packs)
+    if agent.owners is not None:
+        model_config.setdefault("tools", {})["owners"] = list(agent.owners)
+    if agent.caller_rules is not None:
+        model_config.setdefault("tools", {})["caller_rules"] = [dict(r) for r in agent.caller_rules]
     if agent.subagents is not None:
         model_config["subagents"] = agent.subagents
     if agent.subagent_conversation is not None:
@@ -1015,6 +1043,7 @@ class Norns:
         # The serving run, for current_run_id(). to_thread copies the context,
         # so sync handlers see it too.
         token = _current_run.set(task.get("run_id"))
+        caller_token = _current_caller.set(task.get("caller"))
         try:
             # Run the handler — support both sync and async
             if asyncio.iscoroutinefunction(tool.handler):
@@ -1031,6 +1060,7 @@ class Norns:
             return {"status": "error", "error": str(e)}
         finally:
             _current_run.reset(token)
+            _current_caller.reset(caller_token)
 
     def _remember(self, key: str | None, result: dict) -> dict:
         if key:
