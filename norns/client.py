@@ -313,6 +313,10 @@ def agent_body(agent: Agent) -> dict:
         model_config.setdefault("tools", {})["caller_rules"] = [dict(r) for r in agent.caller_rules]
     if agent.credentials is not None:
         model_config.setdefault("tools", {})["credentials"] = list(agent.credentials)
+    if agent.load_tools is not None:
+        model_config.setdefault("tools", {})["load"] = agent.load_tools
+    if agent.always_loaded is not None:
+        model_config.setdefault("tools", {})["always_loaded"] = list(agent.always_loaded)
     if agent.subagents is not None:
         model_config["subagents"] = agent.subagents
     if agent.subagent_conversation is not None:
