@@ -152,6 +152,19 @@ client.update_goal("goodhype", goal["id"], status="paused")
 client.goal_entries("goodhype", goal["id"], kind="note")
 ```
 
+A goal can also name a `checker` subagent that grades each milestone's
+evidence, hold milestones for a person (`"needs_approval": True`, then
+`decide_milestone`), schedule a review (`review_cron`), and have a public
+read-only page (`public=True`, with `public_tools` naming the tools whose
+arguments and results it shows).
+
+```python
+client.update_goal("goodhype", goal["id"], checker="growth-checker",
+                   review_cron="0 9 * * 1", review_timezone="America/Toronto",
+                   public=True, public_tools=["x_post"])
+client.decide_milestone("goodhype", goal["id"], milestone_id, True)
+```
+
 ## Pause and spend caps
 
 These act on the server's Agent (the app, e.g. `"pls"`), not one subagent.

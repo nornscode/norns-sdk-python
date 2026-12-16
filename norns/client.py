@@ -1554,6 +1554,12 @@ class NornsClient:
         budget_usd: float | None = None,
         status_note: str | None = None,
         milestones: list[dict] | None = None,
+        fresh_runs: bool | None = None,
+        checker: str | None = None,
+        review_cron: str | None = None,
+        review_timezone: str | None = None,
+        public: bool | None = None,
+        public_tools: list[str] | None = None,
     ) -> dict:
         """Give a subagent a goal to work toward over many runs. While it is
         active, every run of that subagent carries it in its prompt and may
@@ -1561,6 +1567,14 @@ class NornsClient:
         ``milestones`` (``[{"title", "check", "due_at"}]``). ``metric`` is
         ``{"name", "unit", "target", "direction": "up" | "down"}``. One open
         goal per subagent.
+
+        ``fresh_runs`` (default on) starts each scheduled run in a new
+        conversation. ``checker`` names a subagent that grades each
+        milestone's evidence; a milestone with ``"needs_approval": True``
+        waits for a person (``decide_milestone``). ``review_cron`` and
+        ``review_timezone`` schedule a review run. ``public`` gives the goal
+        a read-only page at ``public_path``; ``public_tools`` lists the tools
+        whose arguments and results that page shows.
 
         Example:
             client.create_goal(
@@ -1579,6 +1593,12 @@ class NornsClient:
             "budget_usd": budget_usd,
             "status_note": status_note,
             "milestones": milestones,
+            "fresh_runs": fresh_runs,
+            "checker": checker,
+            "review_cron": review_cron,
+            "review_timezone": review_timezone,
+            "public": public,
+            "public_tools": public_tools,
         }
         body.update({k: v for k, v in optional.items() if v is not None})
         resp = self._request("POST", f"/api/v2/agents/{_segment(agent)}/goals", json=body)
@@ -1598,8 +1618,19 @@ class NornsClient:
     def update_goal(self, agent: str, goal_id: int, **changes) -> dict:
         """Change a goal as a person: any field, ``status`` (``"paused"``,
         ``"active"``, ``"abandoned"``, ``"done"``), ``add_milestones`` or
-        ``drop_milestones`` (ids)."""
+        ``drop_milestones`` (ids), ``checker`` (``""`` removes it),
+        ``review_cron``, ``public`` (``False`` turns the page off and kills
+        its link) and ``public_tools``."""
         resp = self._request("PATCH", f"/api/v2/agents/{_segment(agent)}/goals/{_segment(goal_id)}", json=changes)
+        return resp.json()["data"]
+
+    def decide_milestone(self, agent: str, goal_id: int, milestone_id: int, approve: bool, *, note: str | None = None) -> dict:
+        """Approve a milestone awaiting a person, or send it back with a note."""
+        body: dict = {"approve": approve}
+        if note is not None:
+            body["note"] = note
+        path = f"/api/v2/agents/{_segment(agent)}/goals/{_segment(goal_id)}/milestones/{_segment(milestone_id)}/decide"
+        resp = self._request("POST", path, json=body)
         return resp.json()["data"]
 
     def goal_entries(self, agent: str, goal_id: int, *, kind: str | None = None, limit: int | None = None) -> list[dict]:

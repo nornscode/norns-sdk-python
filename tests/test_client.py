@@ -279,6 +279,18 @@ def test_goals(client):
     )
     assert client.goal_entries("goodhype", 9, kind="note") == [{"kind": "note"}]
 
+    client.create_goal("goodhype", "growth-daily", "T", "t", checker="growth-checker", review_cron="0 9 * * 1",
+                       public=True, public_tools=["x_post"], fresh_runs=False)
+    body = json.loads(created.calls[1].request.content)
+    assert body["checker"] == "growth-checker" and body["public"] is True
+    assert body["public_tools"] == ["x_post"] and body["fresh_runs"] is False and body["review_cron"] == "0 9 * * 1"
+
+    decided = respx.post(f"{BASE_URL}/api/v2/agents/goodhype/goals/9/milestones/4/decide").mock(
+        return_value=httpx.Response(200, json={"data": {"id": 9}})
+    )
+    client.decide_milestone("goodhype", 9, 4, False, note="Show the numbers")
+    assert json.loads(decided.calls[0].request.content) == {"approve": False, "note": "Show the numbers"}
+
 
 @respx.mock
 def test_list_runs_by_outcome_and_run_fields(client):
