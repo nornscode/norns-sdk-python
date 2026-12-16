@@ -196,7 +196,7 @@ class Agent:
     # those.
     allowed_tools: list[str] | None = None
     # The Norns built-ins this agent is offered, by name: ask_human, wait,
-    # launch_agent, list_agents, list_runs, inspect_run, history_describe,
+    # launch_agent, list_agents, inspect_run, history_describe,
     # history_search, history_query, schedule, list_schedules,
     # cancel_schedule. None offers every one; [] offers none. The server
     # also refuses a call to one left out, so a model can't name its way in.
