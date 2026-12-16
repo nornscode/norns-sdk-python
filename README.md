@@ -125,6 +125,30 @@ if result.is_waiting:
 
 `wait=True` returns as soon as the agent parks — it's waiting on you, so it won't progress on its own. Sending the agent another message answers the question too, which is usually what a chat or Slack client wants; `reply()` targets one specific run.
 
+## Outcomes
+
+Record how a run turned out, any time after it. The agent's history tools
+see outcomes, so it can look up what worked.
+
+```python
+client.record_outcome(run_id, "performed", score=4.5, text="214 likes", key=f"post-{post_id}")
+client.list_runs(outcome="performed")   # or "any", "none"
+```
+
+## Pause and spend caps
+
+These act on the server's Agent (the app, e.g. `"pls"`), not one subagent.
+
+```python
+client.pause("pls")                     # cancels runs under way, holds new messages
+client.resume("pls")                    # delivers what was held
+client.set_spend_caps("pls", hourly_usd=2, daily_usd=20)   # None removes a cap
+client.spend("pls")                     # this hour's and today's spend against the caps
+```
+
+Over a cap, the run fails with `budget_exceeded` and the Agent pauses until
+the hour or day ends. Setting caps needs a key over every Agent.
+
 ## Tools
 
 The `@tool` decorator infers JSON Schema from type hints. The docstring becomes the tool description the LLM sees.

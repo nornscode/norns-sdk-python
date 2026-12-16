@@ -214,6 +214,8 @@ def _segment(value: int | str) -> str:
     return quote(text, safe="")
 
 
+_UNSET = object()
+
 _current_run: ContextVar[int | None] = ContextVar("norns_current_run", default=None)
 _current_caller: ContextVar[dict | None] = ContextVar("norns_current_caller", default=None)
 
@@ -1139,6 +1141,8 @@ def _parse_run(data: dict) -> RunResponse:
         inserted_at=data["inserted_at"],
         waiting_for=WaitingFor.from_dict(data.get("waiting_for")),
         superseded_by_run_id=data.get("superseded_by_run_id"),
+        caller=data.get("caller") or {},
+        outcomes=data.get("outcomes") or [],
     )
 
 
@@ -1351,6 +1355,53 @@ class NornsClient:
         """Revoke a grant on `agent`, by the id `grant` or `list_grants` gave."""
         self._request("DELETE", f"/api/v2/agents/{_segment(agent)}/grants/{_segment(grant_id)}")
 
+    # --- Agent controls ---
+
+    def pause(self, agent: int | str) -> dict:
+        """Pause an Agent (the server's Agent: an app such as "pls", by slug
+        or id). Runs under way are cancelled; messages and hook deliveries
+        that arrive meanwhile are held, and schedules skip. Returns the
+        Agent, with ``paused``."""
+        resp = self._request("POST", f"/api/v2/agents/{_segment(agent)}/pause")
+        return resp.json()["data"]
+
+    def resume(self, agent: int | str) -> dict:
+        """Resume a paused Agent. What was held while it was paused is
+        delivered now."""
+        resp = self._request("POST", f"/api/v2/agents/{_segment(agent)}/resume")
+        return resp.json()["data"]
+
+    def spend(self, agent: int | str) -> dict:
+        """This UTC hour's and today's spend for an Agent, against its caps:
+        ``{"hourly": {"spent_usd", "cap_usd", "resets_at", "unpriced"},
+        "daily": {...}, "paused": bool}``. Dollars are decimal strings;
+        ``unpriced`` lists usage on models with no price, which caps don't
+        count."""
+        resp = self._request("GET", f"/api/v2/agents/{_segment(agent)}/spend")
+        return resp.json()["data"]
+
+    def set_spend_caps(
+        self,
+        agent: int | str,
+        *,
+        hourly_usd: str | float | None | object = _UNSET,
+        daily_usd: str | float | None | object = _UNSET,
+    ) -> dict:
+        """Cap an Agent's model spend in dollars per UTC hour and day. A cap
+        left out is unchanged; ``None`` removes it. Over a cap, the run
+        fails ``budget_exceeded`` and the Agent pauses until the window
+        ends. Needs a key over every Agent.
+
+            client.set_spend_caps("pls", daily_usd="20")
+        """
+        caps: dict = {}
+        if hourly_usd is not _UNSET:
+            caps["hourly_usd"] = None if hourly_usd is None else str(hourly_usd)
+        if daily_usd is not _UNSET:
+            caps["daily_usd"] = None if daily_usd is None else str(daily_usd)
+        resp = self._request("PATCH", f"/api/v2/agents/{_segment(agent)}", json={"spend_caps": caps})
+        return resp.json()["data"]
+
     # --- Run Inspection ---
 
     def get_run(self, run_id: int) -> RunResponse:
@@ -1363,6 +1414,7 @@ class NornsClient:
         limit: int = 50,
         status: str | None = None,
         agent_id: int | None = None,
+        outcome: str | None = None,
     ) -> list[RunResponse]:
         """List the tenant's runs, most recent first.
 
@@ -1376,8 +1428,13 @@ class NornsClient:
         ``status`` and ``agent_id`` are sent to the server, which filters
         before applying ``limit``. (A Norns older than the filters ignores
         them, so the page is filtered here as well.)
+
+        ``outcome`` keeps runs whose newest outcome has that label, or
+        ``"any"`` (has one) or ``"none"`` (has none).
         """
         params: dict = {"limit": limit}
+        if outcome is not None:
+            params["outcome"] = outcome
         if status is not None:
             params["status"] = status
         if agent_id is not None:
