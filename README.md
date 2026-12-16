@@ -304,6 +304,37 @@ Nothing to pass: `norns.current_run_id()` holds the serving run while a
 handler runs, and `send_message` reads it. Pass `origin_run_id` to name
 another run.
 
+### Who a run acts for
+
+`norns.current_caller()` is who the serving run acts for, stamped by the
+server from what it verified (the API key, the channel sender, the trigger,
+or the parent run), never from a field a client filled in:
+
+```python
+{"kind": "person", "id": "slack-acme:U123", "name": "Dana", "via": "channel",
+ "connection": "slack-acme", "channel": "general", "shared": True}
+```
+
+Kinds are `person`, `agent`, `trigger` and `api`. A sub-agent's run is an
+`agent` caller whose `for` is the caller its parent acted for;
+`norns.acting_for()` follows it.
+
+Let the server keep tools away from the wrong callers with `owners` and
+`caller_rules`. Personal tools, for the owner only and never in a shared
+channel:
+
+```python
+Agent(
+    name="pls",
+    tools=[gmail_search, calendar_list, web_search],
+    owners=["person:slack-acme:U123"],
+    caller_rules=[{"tools": ["gmail_*", "calendar_*"], "callers": ["owner", "trigger"], "shared": False}],
+)
+```
+
+A refused tool is not offered to the model, and a call to it is denied.
+Needs Norns with run callers (norns PR 125).
+
 ## Connections
 
 A connection (a Slack workspace, a Telegram bot) is set up once in Norns, on
