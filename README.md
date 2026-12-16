@@ -125,6 +125,30 @@ if result.is_waiting:
 
 `wait=True` returns as soon as the agent parks — it's waiting on you, so it won't progress on its own. Sending the agent another message answers the question too, which is usually what a chat or Slack client wants; `reply()` targets one specific run.
 
+## Outcomes
+
+Record how a run turned out, any time after it. The agent's history tools
+see outcomes, so it can look up what worked.
+
+```python
+client.record_outcome(run_id, "performed", score=4.5, text="214 likes", key=f"post-{post_id}")
+client.list_runs(outcome="performed")   # or "any", "none"
+```
+
+## Pause and spend caps
+
+These act on the server's Agent (the app, e.g. `"pls"`), not one subagent.
+
+```python
+client.pause("pls")                     # cancels runs under way, holds new messages
+client.resume("pls")                    # delivers what was held
+client.set_spend_caps("pls", hourly_usd=2, daily_usd=20)   # None removes a cap
+client.spend("pls")                     # this hour's and today's spend against the caps
+```
+
+Over a cap, the run fails with `budget_exceeded` and the Agent pauses until
+the hour or day ends. Setting caps needs a key over every Agent.
+
 ## Tools
 
 The `@tool` decorator infers JSON Schema from type hints. The docstring becomes the tool description the LLM sees.
@@ -248,11 +272,11 @@ An agent's `tools` are what the worker serves, not what the agent is
 offered: Norns offers every tool registered in the tenant unless
 `allowed_tools` narrows it, so set it on any agent that should see less.
 Naming a tool that isn't in `tools` raises. Norns' built-ins (`ask_human`,
-`wait`, `launch_agent`, `list_agents`, `list_runs`, `inspect_run`, the
+`wait`, `launch_agent`, `list_agents`, `inspect_run`, the
 `history_*` tools and the `schedule` tools) are not in `allowed_tools`:
 every agent gets all of them unless `builtins` names the ones it gets.
 `builtins=[]` gives it none. Give an agent that talks to people other than
-its owner only what it needs, since `list_runs`, `inspect_run` and the
+its owner only what it needs, since `inspect_run` and the
 history tools read every run of the Agent.
 
 `subagents` governs the last two: `mode` is `"open"`, `"allowlist"` (with

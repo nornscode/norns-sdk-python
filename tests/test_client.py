@@ -252,6 +252,45 @@ def test_record_outcome(client):
 
 
 @respx.mock
+def test_list_runs_by_outcome_and_run_fields(client):
+    route = respx.get(f"{BASE_URL}/api/v2/runs").mock(
+        return_value=httpx.Response(200, json={"data": [
+            {"id": 7, "status": "completed", "subagent_id": 1, "inserted_at": "2025-01-01T00:00:00Z",
+             "caller": {"kind": "api", "id": "pls-web"}, "outcomes": [{"label": "good"}]},
+        ]})
+    )
+    runs = client.list_runs(outcome="good")
+    assert route.calls[0].request.url.params["outcome"] == "good"
+    assert runs[0].caller == {"kind": "api", "id": "pls-web"}
+    assert runs[0].outcomes == [{"label": "good"}]
+
+
+@respx.mock
+def test_pause_resume_spend(client):
+    agent = {"id": 3, "slug": "pls", "paused": True}
+    pause = respx.post(f"{BASE_URL}/api/v2/agents/pls/pause").mock(return_value=httpx.Response(200, json={"data": agent}))
+    resume = respx.post(f"{BASE_URL}/api/v2/agents/pls/resume").mock(
+        return_value=httpx.Response(200, json={"data": {**agent, "paused": False}})
+    )
+    respx.get(f"{BASE_URL}/api/v2/agents/pls/spend").mock(
+        return_value=httpx.Response(200, json={"data": {"hourly": {"spent_usd": "0.12"}, "paused": False}})
+    )
+    assert client.pause("pls")["paused"] is True
+    assert client.resume("pls")["paused"] is False
+    assert client.spend("pls")["hourly"]["spent_usd"] == "0.12"
+    assert pause.called and resume.called
+
+
+@respx.mock
+def test_set_spend_caps_sends_only_what_was_given(client):
+    route = respx.patch(f"{BASE_URL}/api/v2/agents/pls").mock(
+        return_value=httpx.Response(200, json={"data": {"slug": "pls"}})
+    )
+    client.set_spend_caps("pls", daily_usd=20, hourly_usd=None)
+    assert json.loads(route.calls[0].request.content) == {"spend_caps": {"hourly_usd": None, "daily_usd": "20"}}
+
+
+@respx.mock
 def test_get_events(client):
     respx.get(f"{BASE_URL}/api/v2/runs/42/events").mock(
         return_value=httpx.Response(200, json={"data": [
