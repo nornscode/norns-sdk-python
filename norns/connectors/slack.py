@@ -4,7 +4,8 @@ Install with `pip install norns-sdk[slack]`. The connection's secrets are
 the app's bot token (`bot_token`, xoxb-) and an app-level token with
 `connections:write` (`app_token`, xapp-). Subscribe the app to the
 `message.im`, `message.channels` (and `message.groups` for private
-channels) and `app_mention` bot events.
+channels) and `app_mention` bot events, and to `reaction_added` (scope
+`reactions:read`) for feedback.
 
 What it hands Norns:
 
@@ -19,6 +20,10 @@ What it hands Norns:
 Replies go to the message's thread, with Markdown turned into Slack's
 mrkdwn. While a run is working on a message, it carries a :thinking_face:
 reaction.
+
+A reaction someone puts on one of the bot's replies is reported as
+feedback, which Norns records as an outcome on the run that sent it
+(:+1: positive, :-1: negative, anything else as a reaction).
 
 Subclass and override `transform` to change what reaches the agent (add a
 project tag, expand links).
@@ -86,6 +91,12 @@ class SlackConnector(Connector):
             if req.type != "events_api":
                 return
             event = (req.payload or {}).get("event") or {}
+            if event.get("type") == "reaction_added":
+                try:
+                    await self.on_reaction(conn, state, event)
+                except Exception as e:
+                    logger.warning(f"{conn.name}: could not report a Slack reaction: {e}")
+                return
             try:
                 inbound = await self.to_inbound(conn, state, event)
                 if inbound is not None:
@@ -145,13 +156,26 @@ class SlackConnector(Connector):
             text=text,
         )
 
+    async def on_reaction(self, conn: Connection, state: "_SlackState", event: dict) -> None:
+        """A reaction on a message: feedback if the message is one of ours.
+        Norns ignores reactions to messages it didn't send, so this hands in
+        any reaction that isn't the bot's own."""
+        item = event.get("item") or {}
+        user, name = event.get("user"), event.get("reaction")
+        if item.get("type") != "message" or not item.get("channel") or not item.get("ts") or not name:
+            return
+        if user == state.bot_user_id or event.get("item_user") not in (None, state.bot_user_id):
+            return
+        sender = Sender(id=user, name=await state.user_name(user)) if user else None
+        await conn.feedback(f"{item['channel']}:{item['ts']}", reaction=name, sender=sender)
+
     async def transform(self, conn: Connection, event: dict, inbound: Inbound) -> Inbound | None:
         """Change what reaches the agent, or return None to drop it."""
         return inbound
 
     # -- sending ----------------------------------------------------------------
 
-    async def send(self, conn: Connection, out: Outbound) -> None:
+    async def send(self, conn: Connection, out: Outbound) -> str | None:
         state = self._state.get(conn.id)
         if state is None:
             raise RuntimeError("not connected to Slack")
@@ -160,9 +184,11 @@ class SlackConnector(Connector):
         kwargs = {"channel": out.chat, "text": to_mrkdwn(out.text)}
         if out.thread:
             kwargs["thread_ts"] = out.thread
-        await state.web.chat_postMessage(**kwargs)
+        posted = await state.web.chat_postMessage(**kwargs)
         if out.kind in ("reply", "failed"):
             await state.thinking(out.chat, out.address.get("id"), False)
+        ts = posted.get("ts") if posted is not None and hasattr(posted, "get") else None
+        return f"{out.chat}:{ts}" if ts else None
 
 
 class _SlackState:
