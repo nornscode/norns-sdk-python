@@ -241,6 +241,14 @@ class Agent:
     # and sends its request through norns.gateway_url(host); the secret
     # itself never reaches this worker.
     credentials: list[str] | None = None
+    # "on_demand" sends the model only the names of its tools, inside a
+    # find_tools built-in that loads the definitions it needs; built-ins and
+    # always_loaded are sent in full. Cuts the prompt for agents with many
+    # tools. None (the default) sends every definition on every step.
+    load_tools: str | None = None
+    # With load_tools="on_demand": tools or packs, by name, sent in full on
+    # every step anyway, for what nearly every turn uses.
+    always_loaded: list[str] | None = None
     # Sub-agent policy, sent as-is: {"mode": "open" | "allowlist" |
     # "disabled", "allowed_agents": [names], "allow_list_agents": bool,
     # "max_depth": int}. None leaves the server's default (open, depth 3).
