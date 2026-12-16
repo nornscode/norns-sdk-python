@@ -218,6 +218,8 @@ _UNSET = object()
 
 _current_run: ContextVar[int | None] = ContextVar("norns_current_run", default=None)
 _current_caller: ContextVar[dict | None] = ContextVar("norns_current_caller", default=None)
+_current_credentials: ContextVar[dict | None] = ContextVar("norns_current_credentials", default=None)
+_current_gateway: ContextVar[str | None] = ContextVar("norns_current_gateway", default=None)
 
 
 def current_run_id() -> int | None:
@@ -252,6 +254,37 @@ def acting_for() -> dict | None:
     return caller
 
 
+def credential(name: str) -> str | None:
+    """The stand-in for credential ``name`` in the serving tool call, or None.
+
+    Put it where the real secret would go (an ``Authorization`` header, an
+    API key header, a query parameter, Basic auth) and send the request to
+    ``gateway_url(host)`` instead of the API: Norns swaps in the secret for
+    the credential's hosts only. The stand-in is worthless anywhere else and
+    expires with the tool call. None when the agent doesn't name the
+    credential (``Agent(credentials=[...])``), this Agent may not use it, or
+    the server predates credentials.
+    """
+    credentials = _current_credentials.get() or {}
+    return credentials.get(name)
+
+
+def gateway_url(host: str, path: str = "") -> str:
+    """The gateway address for ``host``: use it as an API client's base URL.
+
+    ``gateway_url("api.github.com")`` is ``<norns url>/gateway/api.github.com``;
+    a request there goes on to ``https://api.github.com`` with the stand-ins
+    on it replaced by their secrets. Only inside a tool call.
+    """
+    base = _current_gateway.get()
+    if base is None:
+        raise RuntimeError("gateway_url() is only available inside a tool call")
+    host = host.strip().lower()
+    if not host or "/" in host or host.startswith("http"):
+        raise ValueError(f"gateway_url takes a bare host like 'api.github.com', got {host!r}")
+    return f"{base}/{host}" + (("/" + path.lstrip("/")) if path else "")
+
+
 def agent_body(agent: Agent) -> dict:
     """An Agent as the REST API and the agent definition take it (a subagent, in the server's words)."""
     model_config = {
@@ -278,6 +311,8 @@ def agent_body(agent: Agent) -> dict:
         model_config.setdefault("tools", {})["owners"] = list(agent.owners)
     if agent.caller_rules is not None:
         model_config.setdefault("tools", {})["caller_rules"] = [dict(r) for r in agent.caller_rules]
+    if agent.credentials is not None:
+        model_config.setdefault("tools", {})["credentials"] = list(agent.credentials)
     if agent.subagents is not None:
         model_config["subagents"] = agent.subagents
     if agent.subagent_conversation is not None:
@@ -1073,6 +1108,8 @@ class Norns:
         # so sync handlers see it too.
         token = _current_run.set(task.get("run_id"))
         caller_token = _current_caller.set(task.get("caller"))
+        credentials_token = _current_credentials.set(task.get("credentials") or {})
+        gateway_token = _current_gateway.set(f"{self.url}/gateway")
         try:
             # Run the handler — support both sync and async
             if asyncio.iscoroutinefunction(tool.handler):
@@ -1090,6 +1127,8 @@ class Norns:
         finally:
             _current_run.reset(token)
             _current_caller.reset(caller_token)
+            _current_credentials.reset(credentials_token)
+            _current_gateway.reset(gateway_token)
 
     def _remember(self, key: str | None, result: dict) -> dict:
         if key:

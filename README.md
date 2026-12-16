@@ -386,6 +386,35 @@ Agent(
 A refused tool is not offered to the model, and a call to it is denied.
 Needs Norns with run callers (norns PR 125).
 
+### Secrets your tools use without holding them
+
+Keep an API secret in Norns as a credential (dashboard: Credentials, or
+`POST /api/v2/credentials`) with the hosts it may be sent to. Name it on the
+agent, and each tool call gets a short-lived stand-in for it. Put the
+stand-in where the secret would go and send the request through the
+gateway; Norns swaps the real secret in on the way out:
+
+```python
+import httpx
+import norns
+
+@norns.tool
+def open_issue(repo: str, title: str) -> str:
+    """Open a GitHub issue."""
+    r = httpx.post(
+        norns.gateway_url("api.github.com", f"/repos/{repo}/issues"),
+        headers={"Authorization": f"Bearer {norns.credential('github')}"},
+        json={"title": title},
+    )
+    return r.text
+
+Agent(name="coder", tools=[open_issue], credentials=["github"])
+```
+
+`norns.credential(name)` is None when the agent doesn't name it or its
+Agent may not use it. Stand-ins expire with the tool call and work only
+against the credential's hosts; every call is logged on the run.
+
 ## Connections
 
 A connection (a Slack workspace, a Telegram bot) is set up once in Norns, on
