@@ -209,6 +209,7 @@ agent = Agent(
     max_tokens=8192,                 # ceiling on one response
     allowed_tools=["search"],        # offer only these of its tools (default: every tool)
     packs=["coding"],                # and every tool in these packs
+    builtins=["ask_human"],          # only these Norns built-ins (default: all)
     subagents={"mode": "disabled"},  # launch_agent / list_agents policy (default: open)
 )
 ```
@@ -246,8 +247,13 @@ norns.run([lead, explore])
 An agent's `tools` are what the worker serves, not what the agent is
 offered: Norns offers every tool registered in the tenant unless
 `allowed_tools` narrows it, so set it on any agent that should see less.
-Naming a tool that isn't in `tools` raises. The built-ins (`ask_human`,
-`wait`, `launch_agent`, `list_agents`) are never filtered.
+Naming a tool that isn't in `tools` raises. Norns' built-ins (`ask_human`,
+`wait`, `launch_agent`, `list_agents`, `list_runs`, `inspect_run`, the
+`history_*` tools and the `schedule` tools) are not in `allowed_tools`:
+every agent gets all of them unless `builtins` names the ones it gets.
+`builtins=[]` gives it none. Give an agent that talks to people other than
+its owner only what it needs, since `list_runs`, `inspect_run` and the
+history tools read every run of the Agent.
 
 `subagents` governs the last two: `mode` is `"open"`, `"allowlist"` (with
 `allowed_agents`) or `"disabled"`; `allow_list_agents` permits
