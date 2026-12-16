@@ -2,6 +2,8 @@
 hands it, emits what they hear, and sends what Norns asks it to."""
 
 import asyncio
+
+import pytest
 import json
 
 from norns import Norns
@@ -32,6 +34,7 @@ class Echo(Connector):
         if out.text == "boom":
             raise RuntimeError("service said no")
         self.sent.append((conn.secrets["token"], out.chat, out.thread, out.text, out.kind))
+        return f"{out.chat}:posted-{out.message_id}"
 
 
 def frame(event, payload):
@@ -82,7 +85,7 @@ def test_gateway_joins_with_connectors_and_holds_what_it_is_handed(monkeypatch):
 
         assert echo.sent == [("s3", "C1", "t1", "hello", "reply")]
         sent = {p["message_id"]: p for p in pushed(fake, "connection_sent")}
-        assert sent[3]["ok"] is True
+        assert sent[3]["ok"] is True and sent[3]["external_id"] == "C1:posted-3"
         assert sent[4]["ok"] is False and "service said no" in sent[4]["detail"]
         assert sent[5]["ok"] is False
 
@@ -165,6 +168,7 @@ class FakeWeb:
 
     async def chat_postMessage(self, **kwargs):
         self.posted.append(kwargs)
+        return {"ok": True, "ts": "9.9"}
 
     async def reactions_add(self, **kwargs):
         self.reactions.append(("add", kwargs["timestamp"]))
@@ -220,9 +224,49 @@ def test_slack_send_replies_in_thread_as_mrkdwn_and_clears_the_reaction():
     connector._state[1] = _SlackState(web, bot_user_id="UBOT")
     out = Outbound(message_id=1, kind="reply", text="**Done.** See [PR](https://x.test/1)", address={"chat": "C1", "thread": "2.2", "id": "C1:2.2"})
 
-    asyncio.run(connector.send(Conn(), out))
+    assert asyncio.run(connector.send(Conn(), out)) == "C1:9.9"
     assert web.posted == [{"channel": "C1", "text": "*Done.* See <https://x.test/1|PR>", "thread_ts": "2.2"}]
     assert web.reactions == [("remove", "2.2")]
+
+
+def test_slack_reaction_on_the_bots_message_is_reported_as_feedback():
+    pushes = []
+
+    async def push(event, payload):
+        pushes.append((event, payload))
+
+    from norns.connectors import Connection
+
+    conn = Connection({"id": 1, "name": "s", "connector": "slack"}, push)
+    state = _SlackState(FakeWeb(), bot_user_id="UBOT")
+    connector = SlackConnector()
+
+    def react(**event):
+        asyncio.run(connector.on_reaction(conn, state, {"type": "reaction_added", **event}))
+
+    react(user="U1", reaction="-1", item_user="UBOT", item={"type": "message", "channel": "C1", "ts": "9.9"})
+    react(user="UBOT", reaction="thinking_face", item_user="U1", item={"type": "message", "channel": "C1", "ts": "1.1"})
+    react(user="U1", reaction="+1", item_user="U2", item={"type": "message", "channel": "C1", "ts": "1.2"})
+    react(user="U1", reaction="+1", item={"type": "file", "file": "F1"})
+
+    assert pushes == [
+        ("connection_feedback", {"connection_id": 1, "feedback": {"message": "C1:9.9", "kind": "reaction", "reaction": "-1", "sender": {"id": "U1", "name": "Anson"}}})
+    ]
+
+
+def test_connection_feedback_needs_a_reaction_or_an_edit():
+    from norns.connectors import Connection
+
+    pushes = []
+
+    async def push(event, payload):
+        pushes.append(payload)
+
+    conn = Connection({"id": 2, "name": "x", "connector": "x"}, push)
+    asyncio.run(conn.feedback("m1", edited_text="final", id="e1"))
+    assert pushes == [{"connection_id": 2, "feedback": {"message": "m1", "kind": "edit", "text": "final", "id": "e1"}}]
+    with pytest.raises(ValueError):
+        asyncio.run(conn.feedback("m1"))
 
 
 def test_to_mrkdwn_bullets_and_headings():

@@ -243,6 +243,15 @@ def test_reply(client):
 
 
 @respx.mock
+def test_record_outcome(client):
+    route = respx.post(f"{BASE_URL}/api/v2/runs/45/outcomes").mock(
+        return_value=httpx.Response(201, json={"data": {"label": "performed", "score": 4.5}})
+    )
+    assert client.record_outcome(45, "performed", score=4.5, key="post-1")["label"] == "performed"
+    assert json.loads(route.calls[0].request.content) == {"label": "performed", "score": 4.5, "key": "post-1"}
+
+
+@respx.mock
 def test_get_events(client):
     respx.get(f"{BASE_URL}/api/v2/runs/42/events").mock(
         return_value=httpx.Response(200, json={"data": [

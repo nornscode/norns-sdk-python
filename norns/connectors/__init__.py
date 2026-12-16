@@ -122,6 +122,31 @@ class Connection:
         """Hand one heard message to Norns."""
         await self._push("connection_inbound", {"connection_id": self.id, "message": message.to_payload()})
 
+    async def feedback(
+        self,
+        message: str,
+        *,
+        reaction: str | None = None,
+        edited_text: str | None = None,
+        sender: Sender | None = None,
+        id: str | None = None,
+    ) -> None:
+        """Report a reaction to, or an edit of, one of the agent's messages.
+        `message` is the id `send` returned for it. Norns records it as an
+        outcome on the run that sent the message: approving reactions as
+        `positive`, disapproving ones as `negative`, an edit as `edited`."""
+        if reaction is not None:
+            fb: dict[str, Any] = {"message": message, "kind": "reaction", "reaction": reaction}
+        elif edited_text is not None:
+            fb = {"message": message, "kind": "edit", "text": edited_text}
+        else:
+            raise ValueError("feedback needs a reaction or edited_text")
+        if sender is not None:
+            fb["sender"] = {k: v for k, v in asdict(sender).items() if v is not None}
+        if id is not None:
+            fb["id"] = id
+        await self._push("connection_feedback", {"connection_id": self.id, "feedback": fb})
+
     async def status(self, status: str, *, detail: str | None = None, identity: str | None = None) -> None:
         """Report the listener's state: "listening" or "error"."""
         payload: dict[str, Any] = {"connection_id": self.id, "status": status}
@@ -156,8 +181,10 @@ class Connector:
         restarted after a pause."""
         raise NotImplementedError
 
-    async def send(self, conn: Connection, out: Outbound) -> None:
-        """Send one message. Raise to report it failed."""
+    async def send(self, conn: Connection, out: Outbound) -> str | None:
+        """Send one message. Raise to report it failed. Return the service's
+        id for the posted message, if it has one, so feedback on it
+        (`Connection.feedback`) reaches the run that sent it."""
         raise NotImplementedError
 
     def declaration(self) -> dict:
