@@ -52,13 +52,15 @@ class Gateway:
             await self._push("connection_sent", {**report, "ok": False, "detail": "not held here"})
             return
         try:
-            await self.connectors[conn.connector].send(conn, out)
+            external_id = await self.connectors[conn.connector].send(conn, out)
         except asyncio.CancelledError:
             raise
         except Exception as e:
             logger.warning(f"{conn.name}: send failed: {e}")
             await self._push("connection_sent", {**report, "ok": False, "detail": str(e)[:200]})
         else:
+            if isinstance(external_id, str) and external_id:
+                report["external_id"] = external_id
             await self._push("connection_sent", {**report, "ok": True})
 
     async def _listen_forever(self, connector: Connector, conn: Connection) -> None:

@@ -1324,6 +1324,39 @@ class NornsClient:
         """
         self._request("POST", f"/api/v2/runs/{_segment(run_id)}/reply", json={"answer": answer})
 
+    def record_outcome(
+        self,
+        run_id: int,
+        label: str,
+        *,
+        score: float | None = None,
+        text: str | None = None,
+        key: str | None = None,
+    ) -> dict:
+        """Record how a run turned out, any time after it: a short ``label``
+        (``"good"``, ``"performed"``), an optional ``score`` (higher is
+        better) and note. A ``key`` the run already has is not recorded
+        twice. The agent's history tools see outcomes, so it can look up
+        what worked.
+
+        Example:
+            client.record_outcome(run_id, "performed", score=4.5, text="214 likes", key=f"post-{post_id}")
+        """
+        body: dict = {"label": label}
+        if score is not None:
+            body["score"] = score
+        if text is not None:
+            body["text"] = text
+        if key is not None:
+            body["key"] = key
+        resp = self._request("POST", f"/api/v2/runs/{_segment(run_id)}/outcomes", json=body)
+        return resp.json()["data"]
+
+    def list_outcomes(self, run_id: int) -> list[dict]:
+        """A run's outcomes, oldest first."""
+        resp = self._request("GET", f"/api/v2/runs/{_segment(run_id)}/outcomes")
+        return resp.json()["data"]
+
     def get_events(self, run_id: int) -> list[EventResponse]:
         """Get the event log for a run."""
         resp = self._request("GET", f"/api/v2/runs/{_segment(run_id)}/events")
