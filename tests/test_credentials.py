@@ -1,6 +1,10 @@
 """Credentials: stand-ins on tool tasks, and the gateway address."""
 
 import asyncio
+import json
+
+import httpx
+import respx
 
 import pytest
 
@@ -96,3 +100,17 @@ def test_gateway_url_outside_a_tool_call_or_with_a_url():
         _worker()._handle_tool_task({"tool_name": "bad", "input": {}}, {"bad": bad})
     )
     assert result["status"] == "error"
+
+
+@respx.mock
+def test_client_stand_ins_outside_a_run():
+    from norns import NornsClient
+
+    route = respx.post("http://norns.test/api/v2/credentials/stand-ins").mock(
+        return_value=httpx.Response(200, json={"data": {"person": "owner", "stand_ins": {"google": "nst_x"},
+                                                        "expires_in": 300}}))
+    client = NornsClient("http://norns.test", api_key="k")
+    data = client.stand_ins("pls", ["google"])
+    assert data["stand_ins"] == {"google": "nst_x"}
+    assert json.loads(route.calls[0].request.content) == {"agent": "pls", "credentials": ["google"]}
+    assert client.gateway_url("gmail.googleapis.com", "/gmail/v1") == "http://norns.test/gateway/gmail.googleapis.com/gmail/v1"

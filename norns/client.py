@@ -1440,6 +1440,29 @@ class NornsClient:
         """Revoke a grant on `agent`, by the id `grant` or `list_grants` gave."""
         self._request("DELETE", f"/api/v2/agents/{_segment(agent)}/grants/{_segment(grant_id)}")
 
+    # --- Credentials outside a run ---
+
+    def stand_ins(self, agent: int | str, credentials: list[str], *, person: str | None = None) -> dict:
+        """Stand-ins for work an Agent does outside any run: an owner's Send on a
+        card, a mail watch. ``credentials`` must be named by one of the Agent's
+        live subagents; ``person`` (default: the first ``person:`` owner of such
+        a subagent) must own it. Returns ``{"person", "stand_ins": {name:
+        "nst_..."}, "expires_in"}``; a stand-in lasts about five minutes, so ask
+        again for each piece of work. Send requests to ``client.gateway_url(host)``."""
+        body: dict[str, Any] = {"agent": agent, "credentials": list(credentials)}
+        if person:
+            body["person"] = person
+        resp = self._request("POST", "/api/v2/credentials/stand-ins", json=body)
+        return resp.json()["data"]
+
+    def gateway_url(self, host: str, path: str = "") -> str:
+        """``<url>/gateway/<host>[/path]``: the base URL for a request with a
+        stand-in from ``stand_ins``."""
+        host = host.strip().lower()
+        if not host or "/" in host or host.startswith("http"):
+            raise ValueError(f"gateway_url takes a bare host like 'api.github.com', got {host!r}")
+        return f"{self.base_url}/gateway/{host}" + (("/" + path.lstrip("/")) if path else "")
+
     # --- Agent controls ---
 
     def pause(self, agent: int | str) -> dict:
