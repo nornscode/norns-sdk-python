@@ -252,6 +252,47 @@ def test_record_outcome(client):
 
 
 @respx.mock
+def test_goals(client):
+    created = respx.post(f"{BASE_URL}/api/v2/agents/goodhype/goals").mock(
+        return_value=httpx.Response(201, json={"data": {"id": 9, "status": "active"}})
+    )
+    goal = client.create_goal("goodhype", "growth-daily", "Reach 1,000", "1,000 followers", budget_usd=150,
+                              metric={"name": "followers", "target": 1000})
+    assert goal["id"] == 9
+    assert json.loads(created.calls[0].request.content) == {
+        "subagent": "growth-daily", "title": "Reach 1,000", "target": "1,000 followers",
+        "budget_usd": 150, "metric": {"name": "followers", "target": 1000},
+    }
+
+    listed = respx.get(f"{BASE_URL}/api/v2/agents/goodhype/goals").mock(return_value=httpx.Response(200, json={"data": []}))
+    assert client.list_goals("goodhype", status="active") == []
+    assert listed.calls[0].request.url.params["status"] == "active"
+
+    patched = respx.patch(f"{BASE_URL}/api/v2/agents/goodhype/goals/9").mock(
+        return_value=httpx.Response(200, json={"data": {"id": 9, "status": "paused"}})
+    )
+    assert client.update_goal("goodhype", 9, status="paused")["status"] == "paused"
+    assert json.loads(patched.calls[0].request.content) == {"status": "paused"}
+
+    respx.get(f"{BASE_URL}/api/v2/agents/goodhype/goals/9/entries").mock(
+        return_value=httpx.Response(200, json={"data": [{"kind": "note"}]})
+    )
+    assert client.goal_entries("goodhype", 9, kind="note") == [{"kind": "note"}]
+
+    client.create_goal("goodhype", "growth-daily", "T", "t", checker="growth-checker", review_cron="0 9 * * 1",
+                       public=True, public_tools=["x_post"], fresh_runs=False)
+    body = json.loads(created.calls[1].request.content)
+    assert body["checker"] == "growth-checker" and body["public"] is True
+    assert body["public_tools"] == ["x_post"] and body["fresh_runs"] is False and body["review_cron"] == "0 9 * * 1"
+
+    decided = respx.post(f"{BASE_URL}/api/v2/agents/goodhype/goals/9/milestones/4/decide").mock(
+        return_value=httpx.Response(200, json={"data": {"id": 9}})
+    )
+    client.decide_milestone("goodhype", 9, 4, False, note="Show the numbers")
+    assert json.loads(decided.calls[0].request.content) == {"approve": False, "note": "Show the numbers"}
+
+
+@respx.mock
 def test_list_runs_by_outcome_and_run_fields(client):
     route = respx.get(f"{BASE_URL}/api/v2/runs").mock(
         return_value=httpx.Response(200, json={"data": [
