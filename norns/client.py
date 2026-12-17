@@ -220,6 +220,39 @@ _current_run: ContextVar[int | None] = ContextVar("norns_current_run", default=N
 _current_caller: ContextVar[dict | None] = ContextVar("norns_current_caller", default=None)
 _current_credentials: ContextVar[dict | None] = ContextVar("norns_current_credentials", default=None)
 _current_gateway: ContextVar[str | None] = ContextVar("norns_current_gateway", default=None)
+_current_task: ContextVar[dict | None] = ContextVar("norns_current_task", default=None)
+
+
+def tool_settings() -> dict:
+    """The serving agent's settings for this tool's pack, or {}.
+
+    Set on the definition (``Agent(settings={"github": {"repos": [...]}})``)
+    and sent by Norns with each call to a tool in that pack, never written
+    by the model. A tool shared by many agents scopes itself with them and
+    refuses anything outside them. {} outside a tool, for a tool in no pack,
+    when the agent sets none, or from a server that predates settings.
+    """
+    task = _current_task.get() or {}
+    settings = task.get("settings")
+    return dict(settings) if isinstance(settings, dict) else {}
+
+
+def current_agent_id() -> int | None:
+    """The Agent whose run this tool call serves, or None outside a tool (or
+    from a server that predates it). Key anything a shared worker stores by it."""
+    return (_current_task.get() or {}).get("agent_id")
+
+
+def current_subagent_id() -> int | None:
+    """The subagent whose run this tool call serves, or None outside a tool."""
+    return (_current_task.get() or {}).get("subagent_id")
+
+
+def current_idempotency_key() -> str | None:
+    """The idempotency key Norns issued for this call, or None. Set only for
+    side-effecting tools; the same call re-dispatched carries the same key,
+    so a tool can pass it on (an API's Idempotency-Key header)."""
+    return (_current_task.get() or {}).get("idempotency_key")
 
 
 def current_run_id() -> int | None:
@@ -317,6 +350,8 @@ def agent_body(agent: Agent) -> dict:
         model_config.setdefault("tools", {})["load"] = agent.load_tools
     if agent.always_loaded is not None:
         model_config.setdefault("tools", {})["always_loaded"] = list(agent.always_loaded)
+    if agent.settings is not None:
+        model_config.setdefault("tools", {})["settings"] = {k: dict(v) for k, v in agent.settings.items()}
     if agent.subagents is not None:
         model_config["subagents"] = agent.subagents
     if agent.subagent_conversation is not None:
@@ -655,6 +690,11 @@ class Norns:
             resp = client.put(f"/api/v2/agents/{_segment(realm)}", json=definition_body(agents, channels, doors=doors))
             resp.raise_for_status()
             data = resp.json()["data"]
+        if data.get("skipped"):
+            # The Agent's definition is edited in Norns (definition_owner
+            # "norns"): this push wrote nothing, and the worker still serves.
+            logger.warning(f"Agent '{realm}' definition not pushed: {data['skipped']} (stays v{data.get('version')})")
+            return
         if data.get("changed"):
             logger.info(f"Agent '{realm}' is now v{data.get('version')}: {data.get('summary') or 'first version'}")
         else:
@@ -1114,6 +1154,7 @@ class Norns:
         caller_token = _current_caller.set(task.get("caller"))
         credentials_token = _current_credentials.set(task.get("credentials") or {})
         gateway_token = _current_gateway.set(f"{self.url}/gateway")
+        task_token = _current_task.set(task)
         try:
             # Run the handler — support both sync and async
             if asyncio.iscoroutinefunction(tool.handler):
@@ -1133,6 +1174,7 @@ class Norns:
             _current_caller.reset(caller_token)
             _current_credentials.reset(credentials_token)
             _current_gateway.reset(gateway_token)
+            _current_task.reset(task_token)
 
     def _remember(self, key: str | None, result: dict) -> dict:
         if key:

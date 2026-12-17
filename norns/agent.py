@@ -249,6 +249,12 @@ class Agent:
     # With load_tools="on_demand": tools or packs, by name, sent in full on
     # every step anyway, for what nearly every turn uses.
     always_loaded: list[str] | None = None
+    # Per-pack settings, by pack name: {"github": {"repos": ["acme/*"]}}.
+    # Each call to a tool in that pack carries its pack's settings, and the
+    # tool reads them with norns.tool_settings(). Set by the definition,
+    # never by the model, so a shared tool worker can scope itself per
+    # agent (which repos, which teams). They allow no tools by themselves.
+    settings: dict[str, dict] | None = None
     # Sub-agent policy, sent as-is: {"mode": "open" | "allowlist" |
     # "disabled", "allowed_agents": [names], "allow_list_agents": bool,
     # "max_depth": int}. None leaves the server's default (open, depth 3).
@@ -301,6 +307,14 @@ class Agent:
             raise ValueError(
                 f"Agent '{self.name}': subagent_conversation must be one of "
                 f"{', '.join(SUBAGENT_CONVERSATIONS)}, got {self.subagent_conversation!r}"
+            )
+        if self.settings is not None and not (
+            isinstance(self.settings, dict)
+            and all(isinstance(k, str) and isinstance(v, dict) for k, v in self.settings.items())
+        ):
+            raise ValueError(
+                f"Agent '{self.name}': settings must map pack names to dicts, "
+                f'e.g. {{"github": {{"repos": ["acme/*"]}}}}'
             )
         if self.allowed_tools is not None:
             # A name the worker doesn't provide is always a mistake: the
