@@ -237,6 +237,34 @@ each time it offers tools, so a tool added to the pack later reaches the
 agent without a redeploy. Setting `packs` limits the agent to those packs
 plus `allowed_tools`. A pack is a label only: calls still route by tool name.
 
+Settings scope a pack per agent. Each call to a tool in the pack carries
+that pack's settings, which the definition sets and the model can't:
+
+```python
+group = Agent(name="group-a", packs=["github"], settings={"github": {"repos": ["acme/web"]}})
+
+@tool(pack="github")
+def github_prs(repo: str) -> str:
+    """List open pull requests."""
+    if repo not in norns.tool_settings().get("repos", []):
+        raise ValueError(f"{repo} is not one of this agent's repos")
+    ...
+```
+
+### Tools-only workers
+
+A `ToolWorker` serves tools and nothing else: no model calls, no agent
+definitions. Use it for packs shared by several Agents, or tools that must
+run on one machine:
+
+```python
+from norns import ToolWorker, in_pack
+
+ToolWorker(url, api_key=key).run(in_pack("github", [github_prs]), worker_id="norns-tools", serve_agents="all")
+```
+
+Inside a call, `norns.current_agent_id()` says which Agent it serves.
+
 Async handlers work too:
 
 ```python
