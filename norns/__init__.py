@@ -25,6 +25,7 @@ from norns.client import (
     tool_settings,
 )
 from norns.toolworker import ToolWorker
+from norns.code import code_tool
 from norns.models import (
     AgentResponse,
     ConversationResponse,
@@ -43,6 +44,7 @@ __all__ = [
     "Agent",
     "tool",
     "in_pack",
+    "code_tool",
     "acting_for",
     "current_caller",
     "current_run_id",
