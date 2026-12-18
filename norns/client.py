@@ -25,6 +25,7 @@ import websockets
 import websockets.sync.client
 
 from norns.agent import Agent, ToolDef
+from norns.code import Paused
 from norns.connectors.gateway import Gateway
 from norns.models import (
     AgentResponse,
@@ -350,6 +351,8 @@ def agent_body(agent: Agent) -> dict:
         model_config.setdefault("tools", {})["load"] = agent.load_tools
     if agent.always_loaded is not None:
         model_config.setdefault("tools", {})["always_loaded"] = list(agent.always_loaded)
+    if agent.code:
+        model_config.setdefault("tools", {})["code"] = True
     if agent.settings is not None:
         model_config.setdefault("tools", {})["settings"] = {k: dict(v) for k, v in agent.settings.items()}
     if agent.subagents is not None:
@@ -1161,6 +1164,12 @@ class Norns:
                 result = await tool.handler(**input_data)
             else:
                 result = await asyncio.to_thread(tool.handler, **input_data)
+
+            # run_code (norns.code): the program stopped at tool calls,
+            # which Norns runs and then sends the program back. Never
+            # remembered: the same task with a longer journal is new work.
+            if isinstance(result, Paused):
+                return {"status": "paused", "calls": result.calls}
 
             return self._remember(key, {"status": "ok", "result": str(result)})
 

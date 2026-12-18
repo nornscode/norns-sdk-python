@@ -276,6 +276,33 @@ async def fetch_page(url: str) -> str:
             return await resp.text()
 ```
 
+### Code mode
+
+With code mode the model can write a short Python program that calls its
+tools as functions, so "search, then read what matched" is one turn instead
+of several:
+
+```python
+agent = Agent(name="assistant", tools=[...], load_tools="code")  # run_code in place of the tools
+agent = Agent(name="assistant", tools=[...], code=True)          # run_code beside them
+```
+
+Programs run on a worker that serves `code_tool()`, in the
+[Monty](https://github.com/pydantic/monty) sandbox: a subset of Python with
+no files, network or environment. Install the extra and serve it:
+
+```python
+# pip install 'norns-sdk[code]'
+from norns import ToolWorker, code_tool
+
+ToolWorker(url, api_key=key).run([code_tool()], worker_id="code", serve_agents="all")
+```
+
+The tools a program calls still run where they always do. Each call pauses
+the program, Norns runs it like any other call (policy, idempotency key,
+credentials, the event log), and sends the program back to be replayed up
+to the next call.
+
 ## Agent options
 
 ```python

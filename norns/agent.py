@@ -244,8 +244,14 @@ class Agent:
     # "on_demand" sends the model only the names of its tools, inside a
     # find_tools built-in that loads the definitions it needs; built-ins and
     # always_loaded are sent in full. Cuts the prompt for agents with many
-    # tools. None (the default) sends every definition on every step.
+    # tools. "code" sends a run_code tool in their place: the model writes a
+    # short Python program that calls its tools as functions (norns.code;
+    # a worker must serve code_tool()). None (the default) sends every
+    # definition on every step.
     load_tools: str | None = None
+    # True adds run_code beside the tools, for programs when a task chains
+    # several calls. Same worker requirement as load_tools="code".
+    code: bool = False
     # With load_tools="on_demand": tools or packs, by name, sent in full on
     # every step anyway, for what nearly every turn uses.
     always_loaded: list[str] | None = None
