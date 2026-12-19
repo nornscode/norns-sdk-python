@@ -1863,8 +1863,12 @@ def _parse_agent(data: dict) -> AgentResponse:
 
 # Chars kept of a tool result from a turn that has been answered. A
 # context-cost policy, applied here because the worker is what holds the
-# plaintext; core forwards results untouched.
-TOOL_RESULT_CAP = 200
+# plaintext; core forwards results untouched. It was 200, which cut most
+# results (a catalog, a fetched JSON document) to a stub that agents then
+# misread as the whole answer; earlier turns read back from the prompt
+# cache, so keeping more costs little. The marker says how to get the rest.
+TOOL_RESULT_CAP = 4000
+TRUNCATED = "\n...(cut here to save space: {dropped} more characters; call the tool again for the full result)"
 
 
 def _compose_system_prompt(task: dict) -> str:
@@ -2132,7 +2136,8 @@ def _elide_old_tool_results(messages: list[dict]) -> list[dict]:
         content = msg.get("content")
         if (i < turn and msg.get("role") == "tool"
                 and isinstance(content, str) and len(content) > TOOL_RESULT_CAP):
-            msg = {**msg, "content": content[:TOOL_RESULT_CAP] + "...(truncated)"}
+            dropped = len(content) - TOOL_RESULT_CAP
+            msg = {**msg, "content": content[:TOOL_RESULT_CAP] + TRUNCATED.format(dropped=dropped)}
         out.append(msg)
     return out
 

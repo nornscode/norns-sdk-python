@@ -217,7 +217,9 @@ def test_render_subagent_outcomes_keep_content_and_envelope_apart():
 
 
 def test_elide_old_tool_results_caps_only_earlier_turns():
-    long = "x" * 500
+    from norns.client import TOOL_RESULT_CAP
+
+    long = "x" * (TOOL_RESULT_CAP + 300)
     earlier = [
         {"role": "user", "content": "go"},
         {"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "name": "t", "arguments": {}}]},
@@ -226,7 +228,9 @@ def test_elide_old_tool_results_caps_only_earlier_turns():
     ]
     assert _elide_old_tool_results(earlier) == earlier  # the only turn is the one in progress
     out = _elide_old_tool_results(earlier + [{"role": "user", "content": "and now?"}])
-    assert out[2]["content"] == "x" * 200 + "...(truncated)"  # answered, so capped
+    capped = out[2]["content"]  # answered, so capped
+    assert capped.startswith("x" * TOOL_RESULT_CAP + "\n...(cut here")
+    assert "300 more characters; call the tool again" in capped
 
 
 def test_elide_keeps_every_result_of_the_turn_in_progress():
@@ -343,7 +347,7 @@ def test_compaction_prompt_and_messages():
 def test_elision_skipped_when_core_manages_context():
     from norns.client import TOOL_RESULT_CAP, _messages_for_task
 
-    big = "x" * (TOOL_RESULT_CAP + 50)
+    big = "x" * (TOOL_RESULT_CAP + 500)
     messages = [
         {"role": "user", "content": "a"},
         {"role": "tool", "tool_call_id": "c1", "name": "t", "content": big},
