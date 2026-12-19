@@ -448,6 +448,38 @@ def _tools_by_name(agents: list[Agent]) -> dict[str, ToolDef]:
     return tools
 
 
+# Where each provider's API lives under its host, as LiteLLM wants the base
+# URL. Anthropic's has none: LiteLLM appends /v1/messages itself.
+_MODEL_KEY_BASE_PATHS = {
+    "anthropic": "",
+    "openai": "/v1",
+    "openrouter": "/api/v1",
+    "xai": "/v1",
+    "deepseek": "/v1",
+    "mistral": "/v1",
+}
+
+
+def _model_key_kwargs(task: dict, model: str, norns_url: str) -> dict:
+    """LiteLLM arguments for a call on the Agent's own model key, or {}.
+
+    Core puts ``model_key`` on an LLM task when the Agent brings its own key
+    for the model's provider: ``{"provider", "key", "host"}``, where ``key``
+    is a stand-in. The call then goes through the Norns gateway, which swaps
+    in the real key; this worker never holds it. Used only when LiteLLM's
+    provider for ``model`` is the key's provider.
+    """
+    mk = task.get("model_key")
+    if not isinstance(mk, dict):
+        return {}
+    provider, key, host = mk.get("provider"), mk.get("key"), mk.get("host")
+    if not (provider and key and host) or model.split("/", 1)[0] != provider:
+        return {}
+    if provider not in _MODEL_KEY_BASE_PATHS:
+        return {}
+    return {"api_key": key, "api_base": f"{norns_url}/gateway/{host}{_MODEL_KEY_BASE_PATHS[provider]}"}
+
+
 def _llm_provider(agents: list[Agent]) -> str:
     """The provider for model names without a "provider/" prefix. An
     llm_task carries the model, not the agent's llm_provider, so every agent
@@ -1071,6 +1103,7 @@ class Norns:
                 model = raw_model
             if task.get("purpose") == "compact":
                 return await self._handle_compaction_task(task, model)
+            own_key = _model_key_kwargs(task, model, self.url)
 
             # Core sends the def's prompt verbatim and never writes prose for
             # the model: the worker composes the prompt, renders kinded
@@ -1093,10 +1126,15 @@ class Norns:
             }
             if tools:
                 kwargs["tools"] = _to_litellm_tools(tools)
+            kwargs.update(own_key)
 
             response = await asyncio.to_thread(litellm.completion, **kwargs)
             result = _from_litellm_response(response)
             result["final_output"] = _final_output(messages, result.get("content", ""))
+            if own_key:
+                # The call went out on the Agent's key: core bills it to the
+                # Agent, not to whoever runs this worker.
+                result["model_key"] = "agent"
             return result
 
         except Exception as e:
@@ -1115,8 +1153,9 @@ class Norns:
             llm_messages.append({"role": "system", "content": system_prompt})
         llm_messages.extend(_to_litellm_messages(_compaction_messages(task)))
 
+        own_key = _model_key_kwargs(task, model, self.url)
         response = await asyncio.to_thread(
-            litellm.completion, model=model, max_tokens=_max_tokens(task), messages=llm_messages
+            litellm.completion, model=model, max_tokens=_max_tokens(task), messages=llm_messages, **own_key
         )
         result = _from_litellm_response(response)
         compacted = {
@@ -1127,6 +1166,8 @@ class Norns:
         }
         if "model" in result:
             compacted["model"] = result["model"]
+        if own_key:
+            compacted["model_key"] = "agent"
         return compacted
 
     async def _handle_tool_task(self, task: dict, tools: dict[str, ToolDef]) -> dict:
