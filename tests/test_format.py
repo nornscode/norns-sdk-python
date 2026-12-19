@@ -429,3 +429,62 @@ def test_compose_system_prompt_goal_without_extras():
     prompt = _compose_system_prompt({"system_prompt": "S", "goal": {"title": "T", "target": "Do it", "milestones": []}})
     assert "Status note: none yet." in prompt
     assert "Metric" not in prompt
+
+
+def test_llm_task_uses_the_agents_own_key_through_the_gateway(monkeypatch):
+    import asyncio
+    from norns.client import Norns
+
+    captured = {}
+
+    def fake_completion(**kwargs):
+        captured.update(kwargs)
+        return _make_response(content="hi", finish_reason="stop")
+
+    monkeypatch.setattr("norns.client.litellm.completion", fake_completion)
+    client = Norns("http://localhost:4000", api_key="k")
+    client._llm_provider = "anthropic"
+
+    task = {
+        "model": "claude-sonnet-5",
+        "messages": [{"role": "user", "content": "hi"}],
+        "tools": [],
+        "model_key": {"provider": "anthropic", "key": "nst_abc", "host": "api.anthropic.com"},
+    }
+    result = asyncio.run(client._handle_llm_task(task))
+    assert captured["api_key"] == "nst_abc"
+    assert captured["api_base"] == "http://localhost:4000/gateway/api.anthropic.com"
+    assert result["model_key"] == "agent"
+
+    # OpenAI-style providers take their /v1 base; compaction uses the key too.
+    captured.clear()
+    task = {"purpose": "compact", "model": "openai/gpt-5", "messages": [{"role": "user", "content": "hi"}],
+            "model_key": {"provider": "openai", "key": "nst_o", "host": "api.openai.com"}}
+    result = asyncio.run(client._handle_llm_task(task))
+    assert captured["api_base"] == "http://localhost:4000/gateway/api.openai.com/v1"
+    assert result["model_key"] == "agent"
+
+
+def test_llm_task_without_a_matching_key_uses_the_workers_own(monkeypatch):
+    import asyncio
+    from norns.client import Norns
+
+    captured = {}
+
+    def fake_completion(**kwargs):
+        captured.update(kwargs)
+        return _make_response(content="hi", finish_reason="stop")
+
+    monkeypatch.setattr("norns.client.litellm.completion", fake_completion)
+    client = Norns("http://localhost:4000", api_key="k")
+    client._llm_provider = "anthropic"
+
+    # The key is OpenAI's, the model Anthropic's: not used.
+    task = {
+        "model": "claude-sonnet-5",
+        "messages": [{"role": "user", "content": "hi"}],
+        "model_key": {"provider": "openai", "key": "nst_o", "host": "api.openai.com"},
+    }
+    result = asyncio.run(client._handle_llm_task(task))
+    assert "api_key" not in captured and "api_base" not in captured
+    assert "model_key" not in result
