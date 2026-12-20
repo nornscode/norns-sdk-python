@@ -103,6 +103,12 @@ client.send_message("support-bot", "Hi", source="slack")
 # Inspect a run
 run = client.get_run(42)
 events = client.get_events(42)
+summary = client.run_summary(42)         # fixed-size account of the run, instead of events
+
+# Retry, cancel or fork a run
+new_run_id = client.retry_run(42)
+cancelled = client.cancel_run(43)
+fork = client.fork_run(42, 3, message="Try the other approach")   # fork.run_id, fork.agent_id
 
 # Stream events as they happen
 for event in client.stream("support-bot", "Research quantum computing"):
