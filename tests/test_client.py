@@ -539,6 +539,10 @@ def test_a_conversation_key_cannot_escape_its_path_segment(respx_mock, client, k
     lambda c: c.get_run(".."),
     lambda c: c.get_events("../agents/1"),
     lambda c: c.reply("..", "yes"),
+    lambda c: c.delete_subagent(".."),
+    lambda c: c.restore_subagent(".."),
+    lambda c: c.get_subagent_status(".."),
+    lambda c: c.list_subagent_runs(".."),
 ])
 @respx.mock(assert_all_called=False)
 def test_ids_in_paths_cannot_escape_their_segment(respx_mock, client, call):
@@ -601,3 +605,56 @@ def test_send_message_wait_stops_on_an_interrupted_run(client):
 
     result = client.send_message(1, "stop", wait=True, timeout=5)
     assert result.is_superseded and result.output is None
+
+
+@respx.mock
+def test_delete_subagent_archives_without_force(client):
+    route = respx.delete(f"{BASE_URL}/api/v2/subagents/7").mock(return_value=httpx.Response(204))
+    assert client.delete_subagent(7) is None
+    assert route.calls.last.request.url.query == b""
+
+
+@respx.mock
+def test_delete_subagent_force_sends_the_param(client):
+    route = respx.delete(f"{BASE_URL}/api/v2/subagents/7").mock(return_value=httpx.Response(204))
+    client.delete_subagent(7, force=True)
+    assert dict(route.calls.last.request.url.params) == {"force": "true"}
+
+
+@respx.mock
+def test_delete_subagent_conflict_raises(client):
+    respx.delete(f"{BASE_URL}/api/v2/subagents/7").mock(return_value=httpx.Response(409, json={}))
+    with pytest.raises(httpx.HTTPStatusError):
+        client.delete_subagent(7)
+
+
+@respx.mock
+def test_restore_subagent(client):
+    route = respx.post(f"{BASE_URL}/api/v2/subagents/7/restore").mock(
+        return_value=httpx.Response(200, json={"data": {"id": 7, "name": "bot"}})
+    )
+    assert client.restore_subagent(7) == {"id": 7, "name": "bot"}
+    assert route.calls.last.request.content == b""
+
+
+@respx.mock
+def test_get_subagent_status(client):
+    route = respx.get(f"{BASE_URL}/api/v2/subagents/7/status").mock(
+        return_value=httpx.Response(200, json={"data": {"status": "stopped", "subagent_id": 7}})
+    )
+    assert client.get_subagent_status(7) == {"status": "stopped", "subagent_id": 7}
+    assert route.calls.last.request.url.query == b""
+
+
+@respx.mock
+def test_list_subagent_runs(client):
+    route = respx.get(f"{BASE_URL}/api/v2/subagents/7/runs").mock(
+        return_value=httpx.Response(200, json={"data": [{
+            "id": 42, "status": "completed", "output": "hi", "subagent_id": 7,
+            "conversation_id": 1, "trigger_type": "message",
+            "inserted_at": "2025-01-01T00:00:00Z",
+        }]})
+    )
+    runs = client.list_subagent_runs(7)
+    assert [(r.run_id, r.status, r.agent_id) for r in runs] == [(42, "completed", 7)]
+    assert route.calls.last.request.url.query == b""

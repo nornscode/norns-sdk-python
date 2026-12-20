@@ -135,6 +135,16 @@ client.record_outcome(run_id, "performed", score=4.5, text="214 likes", key=f"po
 client.list_runs(outcome="performed")   # or "any", "none"
 ```
 
+## Subagent lifecycle
+
+```python
+client.delete_subagent(7)                  # archive; runs stay (409 if a run is active)
+client.delete_subagent(7, force=True)      # archive even with an active run
+client.restore_subagent(7)                 # bring it back
+client.get_subagent_status(7)              # process state, or {"status": "stopped", ...}
+client.list_subagent_runs(7)               # that subagent's runs
+```
+
 ## Goals
 
 A goal is what one subagent works toward over many runs: a target, checks
