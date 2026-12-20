@@ -385,6 +385,114 @@ def test_delete_conversation(client):
     assert route.called
 
 
+# --- Agents API ---
+
+AGENT = {"id": 3, "name": "Pls", "slug": "pls"}
+
+
+@respx.mock
+def test_list_agent_records(client):
+    route = respx.get(f"{BASE_URL}/api/v2/agents").mock(
+        return_value=httpx.Response(200, json={"data": [AGENT]})
+    )
+    assert client.list_agent_records() == [AGENT]
+    assert route.calls.last.request.url.query == b""
+
+
+@respx.mock
+def test_list_agent_records_archived(client):
+    route = respx.get(f"{BASE_URL}/api/v2/agents", params={"archived": "true"}).mock(
+        return_value=httpx.Response(200, json={"data": [AGENT]})
+    )
+    assert client.list_agent_records(archived=True) == [AGENT]
+    assert route.called
+
+
+@respx.mock
+def test_create_agent_sends_only_what_is_given(client):
+    route = respx.post(f"{BASE_URL}/api/v2/agents").mock(
+        return_value=httpx.Response(201, json={"data": AGENT})
+    )
+    assert client.create_agent(name="Pls", workers="shared") == AGENT
+    assert json.loads(route.calls.last.request.content) == {"name": "Pls", "workers": "shared"}
+
+
+@respx.mock
+def test_create_agent_all_fields(client):
+    route = respx.post(f"{BASE_URL}/api/v2/agents").mock(
+        return_value=httpx.Response(201, json={"data": AGENT})
+    )
+    client.create_agent(name="Pls", slug="pls", workers="own", definition_owner="sdk")
+    assert json.loads(route.calls.last.request.content) == {
+        "name": "Pls", "slug": "pls", "workers": "own", "definition_owner": "sdk",
+    }
+
+
+@respx.mock
+def test_get_agent_record(client):
+    agent = {**AGENT, "subagents": [{"id": 9}]}
+    route = respx.get(f"{BASE_URL}/api/v2/agents/pls").mock(
+        return_value=httpx.Response(200, json={"data": agent})
+    )
+    assert client.get_agent_record("pls") == agent
+    assert route.called
+
+
+@respx.mock
+def test_delete_agent(client):
+    route = respx.delete(f"{BASE_URL}/api/v2/agents/pls").mock(return_value=httpx.Response(204))
+    assert client.delete_agent("pls") is None
+    assert route.calls.last.request.url.query == b""
+
+
+@respx.mock
+def test_delete_agent_force(client):
+    route = respx.delete(f"{BASE_URL}/api/v2/agents/3", params={"force": "true"}).mock(
+        return_value=httpx.Response(204)
+    )
+    client.delete_agent(3, force=True)
+    assert route.called
+
+
+@respx.mock
+def test_delete_agent_conflict_raises(client):
+    respx.delete(f"{BASE_URL}/api/v2/agents/pls").mock(
+        return_value=httpx.Response(409, json={"error": "a subagent has an active run"})
+    )
+    with pytest.raises(httpx.HTTPStatusError):
+        client.delete_agent("pls")
+
+
+@respx.mock
+def test_restore_agent(client):
+    restored = {**AGENT, "restored": ["a"], "skipped": []}
+    route = respx.post(f"{BASE_URL}/api/v2/agents/pls/restore").mock(
+        return_value=httpx.Response(200, json={"data": restored})
+    )
+    assert client.restore_agent("pls") == restored
+    assert route.called
+
+
+@respx.mock
+def test_get_agent_definition(client):
+    version = {"number": 2, "diff": {}, "summary": "no change", "inserted_at": "t", "definition": {"subagents": []}}
+    route = respx.get(f"{BASE_URL}/api/v2/agents/pls/definition").mock(
+        return_value=httpx.Response(200, json={"data": version})
+    )
+    assert client.get_agent_definition("pls") == version
+    assert route.called
+
+
+@respx.mock
+def test_list_agent_versions(client):
+    versions = [{"number": 2, "diff": {}, "summary": "s", "inserted_at": "t"}]
+    route = respx.get(f"{BASE_URL}/api/v2/agents/pls/versions").mock(
+        return_value=httpx.Response(200, json={"data": versions})
+    )
+    assert client.list_agent_versions("pls") == versions
+    assert route.called
+
+
 # --- Error Handling ---
 
 
@@ -539,6 +647,11 @@ def test_a_conversation_key_cannot_escape_its_path_segment(respx_mock, client, k
     lambda c: c.get_run(".."),
     lambda c: c.get_events("../agents/1"),
     lambda c: c.reply("..", "yes"),
+    lambda c: c.get_agent_record(".."),
+    lambda c: c.delete_agent(".."),
+    lambda c: c.restore_agent(".."),
+    lambda c: c.get_agent_definition(".."),
+    lambda c: c.list_agent_versions(".."),
 ])
 @respx.mock(assert_all_called=False)
 def test_ids_in_paths_cannot_escape_their_segment(respx_mock, client, call):
