@@ -232,6 +232,71 @@ def test_send_message_wait_stops_on_waiting(client):
     assert result.waiting_for.question == "7pm or 8pm?"
 
 
+_RUN_JSON = {"id": 50, "status": "cancelled", "output": None, "subagent_id": 1, "inserted_at": "2026-01-01T00:00:00Z"}
+
+
+@respx.mock
+def test_retry_run(client):
+    route = respx.post(f"{BASE_URL}/api/v2/runs/45/retry").mock(
+        return_value=httpx.Response(202, json={"status": "accepted", "run_id": 99})
+    )
+    assert client.retry_run(45) == 99
+    assert route.calls[0].request.content == b""
+
+
+@respx.mock
+def test_retry_run_conflict_raises(client):
+    respx.post(f"{BASE_URL}/api/v2/runs/45/retry").mock(return_value=httpx.Response(409, json={}))
+    with pytest.raises(httpx.HTTPStatusError):
+        client.retry_run(45)
+
+
+@respx.mock
+def test_cancel_run(client):
+    route = respx.post(f"{BASE_URL}/api/v2/runs/50/cancel").mock(
+        return_value=httpx.Response(200, json={"status": "cancelled", "run_id": 50, "data": _RUN_JSON})
+    )
+    run = client.cancel_run(50)
+    assert run.run_id == 50
+    assert run.status == "cancelled"
+    assert route.calls[0].request.content == b""
+
+
+@respx.mock
+def test_run_summary(client):
+    route = respx.get(f"{BASE_URL}/api/v2/runs/45/summary").mock(
+        return_value=httpx.Response(200, json={"data": {"steps": 3, "tools": ["echo"]}})
+    )
+    assert client.run_summary(45) == {"steps": 3, "tools": ["echo"]}
+    assert route.called
+
+
+@respx.mock
+def test_fork_run(client):
+    route = respx.post(f"{BASE_URL}/api/v2/runs/45/fork").mock(
+        return_value=httpx.Response(201, json={
+            "status": "accepted", "run_id": 50, "subagent_id": 7, "data": {**_RUN_JSON, "status": "pending", "subagent_id": 7},
+        })
+    )
+    fork = client.fork_run(45, 2, message="again", system_prompt="Be brief", model="claude-x")
+    assert json.loads(route.calls[0].request.content) == {
+        "step": 2, "message": "again", "system_prompt": "Be brief", "model": "claude-x",
+    }
+    assert fork.run_id == 50
+    assert fork.agent_id == 7
+    assert fork.run.run_id == 50
+    assert fork.run.status == "pending"
+
+
+@respx.mock
+def test_fork_run_omits_unset_options(client):
+    route = respx.post(f"{BASE_URL}/api/v2/runs/45/fork").mock(
+        return_value=httpx.Response(201, json={"status": "accepted", "run_id": 50, "subagent_id": 1, "data": _RUN_JSON})
+    )
+    client.fork_run(45, 0)
+    assert json.loads(route.calls[0].request.content) == {"step": 0}
+
+
 @respx.mock
 def test_reply(client):
     route = respx.post(f"{BASE_URL}/api/v2/runs/45/reply").mock(
@@ -652,6 +717,10 @@ def test_a_conversation_key_cannot_escape_its_path_segment(respx_mock, client, k
     lambda c: c.restore_agent(".."),
     lambda c: c.get_agent_definition(".."),
     lambda c: c.list_agent_versions(".."),
+    lambda c: c.retry_run(".."),
+    lambda c: c.cancel_run(".."),
+    lambda c: c.run_summary(".."),
+    lambda c: c.fork_run("..", 1),
 ])
 @respx.mock(assert_all_called=False)
 def test_ids_in_paths_cannot_escape_their_segment(respx_mock, client, call):
