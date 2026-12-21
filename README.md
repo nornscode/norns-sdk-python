@@ -243,6 +243,25 @@ client.update_hook(hook["id"], message_path=None)          # null clears it; lea
 client.delete_hook(hook["id"])
 ```
 
+## Sessions, API keys and workers
+
+```python
+client.list_sessions(limit=50, archived=False, subagents=True)   # all optional; newest-updated first
+client.get_session("sess-1")               # with messages and runs
+client.update_session("sess-1", "Billing question")   # title is always sent; None (or blank) clears it
+client.delete_session("sess-1")            # archives it; 409 (raises) if the latest run is active
+client.delete_session("sess-1", force=True)
+client.restore_session("sess-1")
+
+# Account-wide admin: only a key over every agent may call these (else 403).
+key = client.create_key("ci", {"kind": "api", "agents": "created"})
+key["token"]                               # shown once, in this response only: store it
+client.create_key("w1", {"kind": "worker", "gard_id": 3, "capabilities": ["llm", "tools"]})
+client.list_keys()                         # name, scope, inserted_at; never tokens
+client.delete_key("ci")                    # revoked by name; its next request is a 401
+client.list_workers()                      # the workers currently connected
+```
+
 ## Goals
 
 A goal is what one subagent works toward over many runs: a target, checks

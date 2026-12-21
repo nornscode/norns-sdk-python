@@ -2715,6 +2715,129 @@ class NornsClient:
 
     # --- end Hooks ---
 
+    # --- Sessions ---
+    # A session is a conversation across subagents; its id is the
+    # conversation id. A key limited to some agents sees only the sessions of
+    # those agents; any other session is a 404.
+
+    def list_sessions(
+        self,
+        limit: int | None = None,
+        archived: bool | None = None,
+        subagents: bool | None = None,
+    ) -> list[dict]:
+        """The sessions this key can see, newest-updated first. There is no
+        paging.
+
+        Each parameter is sent only when given. ``limit`` defaults to 100 on
+        the server and is capped at 500. ``archived=True`` lists only the
+        archived sessions (the default lists only the others).
+        ``subagents=False`` leaves out sub-subagent (child) conversations;
+        the server includes them by default.
+        """
+        params: dict = {}
+        if limit is not None:
+            params["limit"] = limit
+        if archived is not None:
+            params["archived"] = "true" if archived else "false"
+        if subagents is not None:
+            params["subagents"] = "true" if subagents else "false"
+        resp = self._request("GET", "/api/v2/sessions", params=params or None)
+        return resp.json()["data"]
+
+    def get_session(self, session_id: int | str) -> dict:
+        """One session, with its ``messages`` and ``runs`` (a list of
+        ``{"id", "status"}``). An archived session can still be read by id.
+        404 (an ``httpx.HTTPStatusError``) if it is unknown or out of scope."""
+        resp = self._request("GET", f"/api/v2/sessions/{_segment(session_id)}")
+        return resp.json()["data"]
+
+    def update_session(self, session_id: int | str, title: str | None) -> dict:
+        """Rename a session and return it (without its messages).
+
+        ``title`` is required and always sent, because the title is the only
+        field. The server trims it and cuts it to 200 characters; an empty or
+        blank title, or ``None`` (sent as null), clears it.
+        """
+        resp = self._request("PATCH", f"/api/v2/sessions/{_segment(session_id)}", json={"title": title})
+        return resp.json()["data"]
+
+    def delete_session(self, session_id: int | str, force: bool | None = None) -> None:
+        """Archive a session; it is not deleted. Its messages, runs and events
+        stay, it leaves the list and its live process stops.
+        ``restore_session`` undoes it.
+
+        The server refuses (409, an ``httpx.HTTPStatusError``) while the
+        latest run is active (pending, running or waiting); ``force=True``
+        archives it anyway. ``force`` is sent only when given.
+        """
+        params = {"force": "true" if force else "false"} if force is not None else None
+        self._request("DELETE", f"/api/v2/sessions/{_segment(session_id)}", params=params)
+
+    def restore_session(self, session_id: int | str) -> dict:
+        """Bring an archived session back and return it (``archived_at`` is
+        null again)."""
+        resp = self._request("POST", f"/api/v2/sessions/{_segment(session_id)}/restore")
+        return resp.json()["data"]
+
+    # --- end Sessions ---
+
+    # --- API keys ---
+    # Account-wide admin: only a key over every agent (``"agents": "all"``)
+    # may call these. Any other key gets a 403 (an ``httpx.HTTPStatusError``).
+    # Keys are identified by name, not by id.
+
+    def create_key(self, name: str, scope: dict) -> dict:
+        """Create an API key and return it: ``{"name", "scope",
+        "inserted_at", "token"}``.
+
+        The ``token`` is returned only here, once. The server keeps just its
+        hash and ``list_keys`` never shows it, so save it now.
+
+        ``name`` is 1 to 100 characters and unique in the account (a 422
+        raises on a duplicate or other validation error). ``scope`` is a dict:
+
+        - ``{"kind": "api", "agents": "all"}``, or ``"agents": "created"`` for
+          a creator key that makes Agents and sees only those, or
+          ``"agents": [agent ids or slugs]``; ``"acts_for_people": True`` is
+          optional.
+        - ``{"kind": "worker", "gard_id": 3, "capabilities": ["llm", "tools"]}``
+          for a worker key: ``gard_id`` is a gard of the account and
+          ``capabilities`` a non-empty subset of ``llm`` and ``tools``.
+        """
+        resp = self._request("POST", "/api/v2/keys", json={"name": name, "scope": scope})
+        return resp.json()["data"]
+
+    def list_keys(self) -> list[dict]:
+        """The account's keys: ``{"name", "scope", "inserted_at"}`` each.
+        Tokens are never included."""
+        resp = self._request("GET", "/api/v2/keys")
+        return resp.json()["data"]
+
+    def delete_key(self, name: str) -> None:
+        """Revoke a key by name. Its next request is a 401, and a worker
+        connected on a revoked worker key is disconnected. 404 if there is no
+        such name."""
+        self._request("DELETE", f"/api/v2/keys/{_segment(name)}")
+
+    # --- end API keys ---
+
+    # --- Workers ---
+
+    def list_workers(self) -> list[dict]:
+        """The workers currently connected to the account (not a registry of
+        declared or sleeping serverless workers). Account-wide admin: only a
+        key over every agent may call it, else 403.
+
+        Each is ``{"worker_id", "capabilities", "tools" (names),
+        "tool_count", "packs" ([{"pack", "tools"}]), "gard", "agents",
+        "shared", "draining", "serverless", "connected_at"}``.
+        """
+        resp = self._request("GET", "/api/v2/workers")
+        return resp.json()["data"]
+
+    # --- end Workers ---
+
 
 def _stream_events(
     ws_url: str,

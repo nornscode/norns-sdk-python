@@ -750,6 +750,11 @@ def test_a_conversation_key_cannot_escape_its_path_segment(respx_mock, client, k
     lambda c: c.get_hook(".."),
     lambda c: c.update_hook("..", enabled=False),
     lambda c: c.delete_hook(".."),
+    lambda c: c.get_session(".."),
+    lambda c: c.update_session("..", "t"),
+    lambda c: c.delete_session(".."),
+    lambda c: c.restore_session(".."),
+    lambda c: c.delete_key(".."),
 ])
 @respx.mock(assert_all_called=False)
 def test_ids_in_paths_cannot_escape_their_segment(respx_mock, client, call):
@@ -1470,3 +1475,105 @@ def test_delete_hook_accepts_204(client):
     route = respx.delete(f"{BASE_URL}/api/v2/hooks/2").mock(return_value=httpx.Response(204))
     assert client.delete_hook(2) is None
     assert route.called
+
+
+@respx.mock
+def test_list_sessions_sends_only_given_params(client):
+    route = respx.get(f"{BASE_URL}/api/v2/sessions").mock(
+        return_value=httpx.Response(200, json={"data": [{"id": "k1"}]}))
+    assert client.list_sessions() == [{"id": "k1"}]
+    assert route.calls.last.request.method == "GET"
+    assert dict(route.calls.last.request.url.params) == {}
+    client.list_sessions(limit=5, archived=True, subagents=False)
+    assert dict(route.calls.last.request.url.params) == {
+        "limit": "5", "archived": "true", "subagents": "false"}
+    client.list_sessions(archived=False)
+    assert dict(route.calls.last.request.url.params) == {"archived": "false"}
+
+
+@respx.mock
+def test_get_session(client):
+    route = respx.get(f"{BASE_URL}/api/v2/sessions/7").mock(
+        return_value=httpx.Response(200, json={"data": {"id": 7, "messages": [], "runs": []}}))
+    assert client.get_session(7) == {"id": 7, "messages": [], "runs": []}
+    assert route.calls.last.request.method == "GET"
+
+
+@respx.mock
+def test_update_session_sends_title_and_null(client):
+    route = respx.patch(f"{BASE_URL}/api/v2/sessions/7").mock(
+        return_value=httpx.Response(200, json={"data": {"id": 7, "title": "New"}}))
+    assert client.update_session(7, "New") == {"id": 7, "title": "New"}
+    assert route.calls.last.request.method == "PATCH"
+    assert json.loads(route.calls.last.request.content) == {"title": "New"}
+    client.update_session(7, None)
+    assert json.loads(route.calls.last.request.content) == {"title": None}
+
+
+@respx.mock
+def test_delete_session_archives_and_returns_none(client):
+    route = respx.delete(f"{BASE_URL}/api/v2/sessions/7").mock(return_value=httpx.Response(204))
+    assert client.delete_session(7) is None
+    assert route.calls.last.request.method == "DELETE"
+    assert dict(route.calls.last.request.url.params) == {}
+    assert client.delete_session(7, force=True) is None
+    assert dict(route.calls.last.request.url.params) == {"force": "true"}
+
+
+@respx.mock
+def test_delete_session_raises_on_active_run(client):
+    respx.delete(f"{BASE_URL}/api/v2/sessions/7").mock(
+        return_value=httpx.Response(409, json={"error": "session has an active run"}))
+    with pytest.raises(httpx.HTTPStatusError):
+        client.delete_session(7)
+
+
+@respx.mock
+def test_restore_session(client):
+    route = respx.post(f"{BASE_URL}/api/v2/sessions/7/restore").mock(
+        return_value=httpx.Response(200, json={"data": {"id": 7, "archived_at": None}}))
+    assert client.restore_session(7) == {"id": 7, "archived_at": None}
+    assert route.calls.last.request.method == "POST"
+    assert route.calls.last.request.content == b""
+
+
+@respx.mock
+def test_create_key_returns_token(client):
+    scope = {"kind": "api", "agents": "created"}
+    route = respx.post(f"{BASE_URL}/api/v2/keys").mock(return_value=httpx.Response(
+        201, json={"data": {"name": "ci", "scope": scope, "inserted_at": "t", "token": "nrn_x"}}))
+    key = client.create_key("ci", scope)
+    assert key["token"] == "nrn_x"
+    assert route.calls.last.request.method == "POST"
+    assert json.loads(route.calls.last.request.content) == {"name": "ci", "scope": scope}
+
+
+@respx.mock
+def test_create_key_raises_on_duplicate_name(client):
+    respx.post(f"{BASE_URL}/api/v2/keys").mock(
+        return_value=httpx.Response(422, json={"errors": {"name": ["has already been taken"]}}))
+    with pytest.raises(httpx.HTTPStatusError):
+        client.create_key("ci", {"kind": "api", "agents": "all"})
+
+
+@respx.mock
+def test_list_keys(client):
+    route = respx.get(f"{BASE_URL}/api/v2/keys").mock(
+        return_value=httpx.Response(200, json={"data": [{"name": "ci"}]}))
+    assert client.list_keys() == [{"name": "ci"}]
+    assert route.calls.last.request.method == "GET"
+
+
+@respx.mock
+def test_delete_key_by_name_returns_none(client):
+    route = respx.delete(f"{BASE_URL}/api/v2/keys/my%20key").mock(return_value=httpx.Response(204))
+    assert client.delete_key("my key") is None
+    assert route.calls.last.request.method == "DELETE"
+
+
+@respx.mock
+def test_list_workers(client):
+    route = respx.get(f"{BASE_URL}/api/v2/workers").mock(
+        return_value=httpx.Response(200, json={"data": [{"worker_id": "w1"}]}))
+    assert client.list_workers() == [{"worker_id": "w1"}]
+    assert route.calls.last.request.method == "GET"
