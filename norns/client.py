@@ -2463,6 +2463,258 @@ class NornsClient:
 
     # --- end Credentials ---
 
+    # --- Triggers ---
+    # A trigger starts a run of a subagent on a schedule (``kind="schedule"``),
+    # when an event arrives (``"event"``), or once at a set time (``"once"``).
+
+    def create_trigger(
+        self,
+        subagent_id: int | str,
+        name: str,
+        message: str,
+        *,
+        kind: str | None = None,
+        cron: str | None = None,
+        timezone: str | None = None,
+        event: str | None = None,
+        event_filter: dict | None = None,
+        conversation_key: str | None = None,
+        enabled: bool | None = None,
+        fire_at: str | None = None,
+        post_to: dict | None = None,
+    ) -> dict:
+        """Create a trigger and return it. Only the fields given are sent;
+        the server validates them and raises ``httpx.HTTPStatusError`` (422)
+        when they do not fit the ``kind``.
+
+        ``kind`` is ``"schedule"`` (the server default), ``"event"`` or
+        ``"once"``. A schedule needs ``cron`` (five fields, or an alias such
+        as ``@daily``) and uses ``timezone`` (IANA name, default
+        ``Etc/UTC``). An event trigger needs ``event``, a lowercase name
+        matching ``[a-z0-9][a-z0-9_.:-]{0,99}``; ``event_filter`` maps
+        top-level payload keys to a string, number, bool or null that must
+        match. A one-off trigger needs ``fire_at``, an ISO 8601 datetime.
+        ``message`` is what the run is started with; ``conversation_key``
+        picks the conversation it joins. ``post_to`` says where each run
+        posts its answer: ``{"connection": id_or_name, "chat": chat_id_or_name}``.
+        """
+        body: dict = {"subagent_id": subagent_id, "name": name, "message": message}
+        if kind is not None:
+            body["kind"] = kind
+        if cron is not None:
+            body["cron"] = cron
+        if timezone is not None:
+            body["timezone"] = timezone
+        if event is not None:
+            body["event"] = event
+        if event_filter is not None:
+            body["event_filter"] = event_filter
+        if conversation_key is not None:
+            body["conversation_key"] = conversation_key
+        if enabled is not None:
+            body["enabled"] = enabled
+        if fire_at is not None:
+            body["fire_at"] = fire_at
+        if post_to is not None:
+            body["post_to"] = post_to
+        resp = self._request("POST", "/api/v2/triggers", json=body)
+        return resp.json()["data"]
+
+    def list_triggers(self, subagent_id: int | str | None = None) -> list[dict]:
+        """The triggers this key can see. ``subagent_id`` is sent only when
+        given, to list one subagent's triggers."""
+        params = {"subagent_id": subagent_id} if subagent_id is not None else None
+        resp = self._request("GET", "/api/v2/triggers", params=params)
+        return resp.json()["data"]
+
+    def get_trigger(self, trigger_id: int | str) -> dict:
+        """One trigger."""
+        resp = self._request("GET", f"/api/v2/triggers/{_segment(trigger_id)}")
+        return resp.json()["data"]
+
+    def update_trigger(
+        self,
+        trigger_id: int | str,
+        *,
+        name: str | None = None,
+        kind: str | None = None,
+        cron: str | None | object = _UNSET,
+        timezone: str | None = None,
+        event: str | None | object = _UNSET,
+        event_filter: dict | None = None,
+        message: str | None = None,
+        conversation_key: str | None | object = _UNSET,
+        enabled: bool | None = None,
+        fire_at: str | None | object = _UNSET,
+        post_to: dict | None | object = _UNSET,
+    ) -> dict:
+        """Change a trigger and return it. Only the fields given are sent,
+        so ``enabled=False`` disables it. The subagent cannot change.
+
+        ``cron``, ``event``, ``conversation_key``, ``fire_at`` and ``post_to``
+        can be cleared, so leaving one out (the default) keeps it, while
+        passing ``None`` sends null: ``post_to=None`` stops runs posting
+        their answer anywhere. The server validates the whole trigger on
+        every update, so the fields the ``kind`` needs must be set (a 422
+        raises ``httpx.HTTPStatusError``).
+        """
+        body: dict = {}
+        if name is not None:
+            body["name"] = name
+        if kind is not None:
+            body["kind"] = kind
+        if cron is not _UNSET:
+            body["cron"] = cron
+        if timezone is not None:
+            body["timezone"] = timezone
+        if event is not _UNSET:
+            body["event"] = event
+        if event_filter is not None:
+            body["event_filter"] = event_filter
+        if message is not None:
+            body["message"] = message
+        if conversation_key is not _UNSET:
+            body["conversation_key"] = conversation_key
+        if enabled is not None:
+            body["enabled"] = enabled
+        if fire_at is not _UNSET:
+            body["fire_at"] = fire_at
+        if post_to is not _UNSET:
+            body["post_to"] = post_to
+        resp = self._request("PATCH", f"/api/v2/triggers/{_segment(trigger_id)}", json=body)
+        return resp.json()["data"]
+
+    def delete_trigger(self, trigger_id: int | str) -> None:
+        """Delete a trigger."""
+        self._request("DELETE", f"/api/v2/triggers/{_segment(trigger_id)}")
+
+    def fire_trigger(self, trigger_id: int | str) -> dict:
+        """Fire a trigger now, outside its schedule, and return the server's
+        answer: ``{"status": "accepted", "run_id": 42}``. This is the whole
+        body, not under ``data``. It does not use up the next scheduled
+        firing. When the agent is busy the server answers 409
+        (``{"error": "agent is busy"}``), which raises
+        ``httpx.HTTPStatusError``.
+        """
+        resp = self._request("POST", f"/api/v2/triggers/{_segment(trigger_id)}/fire")
+        return resp.json()
+
+    # --- end Triggers ---
+
+    # --- Events ---
+
+    def send_event(self, event: str, payload: dict | None = None) -> dict:
+        """Deliver an event to the account's event triggers and return the
+        server's answer (the whole body, not under ``data``):
+        ``{"status": "accepted", "event": name, "fired": [...], "skipped": [...]}``.
+        ``fired`` are the triggers that started a run; ``skipped`` are ones
+        that matched but did not (a busy conversation, most often). An event
+        nobody subscribed to is accepted with both lists empty.
+
+        ``event`` is a lowercase name (``[a-z0-9][a-z0-9_.:-]{0,99}``).
+        ``payload`` must be a JSON object and is sent only when given. A
+        malformed name or payload is a 422 and raises
+        ``httpx.HTTPStatusError``.
+        """
+        body: dict = {"event": event}
+        if payload is not None:
+            body["payload"] = payload
+        resp = self._request("POST", "/api/v2/events", json=body)
+        return resp.json()
+
+    # --- end Events ---
+
+    # --- Hooks ---
+    # An inbound webhook: an outside service POSTs to the hook's URL and the
+    # server starts a run. (Sending to that URL is not part of this client.)
+
+    def create_hook(
+        self,
+        subagent_id: int | str,
+        name: str,
+        *,
+        message_path: str | None = None,
+        conversation_key_path: str | None = None,
+        signature_type: str | None = None,
+        signing_secret: str | None = None,
+        enabled: bool | None = None,
+    ) -> dict:
+        """Create a hook and return it. Only the fields given are sent; the
+        server validates them.
+
+        ``message_path`` and ``conversation_key_path`` say where in the
+        incoming JSON to read the run's message and conversation key.
+        ``signature_type`` is ``"none"`` (the server default), ``"github"``,
+        ``"stripe"`` or ``"slack"``; anything but ``"none"`` needs
+        ``signing_secret``, which is write-only and never returned.
+
+        The server generates the hook's ``token`` and the returned dict
+        carries it, with ``path``; the client cannot choose one.
+        """
+        body: dict = {"subagent_id": subagent_id, "name": name}
+        if message_path is not None:
+            body["message_path"] = message_path
+        if conversation_key_path is not None:
+            body["conversation_key_path"] = conversation_key_path
+        if signature_type is not None:
+            body["signature_type"] = signature_type
+        if signing_secret is not None:
+            body["signing_secret"] = signing_secret
+        if enabled is not None:
+            body["enabled"] = enabled
+        resp = self._request("POST", "/api/v2/hooks", json=body)
+        return resp.json()["data"]
+
+    def list_hooks(self) -> list[dict]:
+        """The hooks this key can see. The server takes no filters."""
+        resp = self._request("GET", "/api/v2/hooks")
+        return resp.json()["data"]
+
+    def get_hook(self, hook_id: int | str) -> dict:
+        """One hook, with its ``token`` and ``path`` (never the signing secret)."""
+        resp = self._request("GET", f"/api/v2/hooks/{_segment(hook_id)}")
+        return resp.json()["data"]
+
+    def update_hook(
+        self,
+        hook_id: int | str,
+        *,
+        name: str | None = None,
+        message_path: str | None | object = _UNSET,
+        conversation_key_path: str | None | object = _UNSET,
+        signature_type: str | None = None,
+        signing_secret: str | None = None,
+        enabled: bool | None = None,
+    ) -> dict:
+        """Change a hook and return it. Only the fields given are sent, so
+        ``enabled=False`` disables it. The subagent and the token are fixed.
+
+        ``message_path`` and ``conversation_key_path`` can be cleared, so
+        leaving one out (the default) keeps it, while passing ``None`` sends
+        null. ``signing_secret`` is write-only: pass one to rotate it.
+        """
+        body: dict = {}
+        if name is not None:
+            body["name"] = name
+        if message_path is not _UNSET:
+            body["message_path"] = message_path
+        if conversation_key_path is not _UNSET:
+            body["conversation_key_path"] = conversation_key_path
+        if signature_type is not None:
+            body["signature_type"] = signature_type
+        if signing_secret is not None:
+            body["signing_secret"] = signing_secret
+        if enabled is not None:
+            body["enabled"] = enabled
+        resp = self._request("PATCH", f"/api/v2/hooks/{_segment(hook_id)}", json=body)
+        return resp.json()["data"]
+
+    def delete_hook(self, hook_id: int | str) -> None:
+        """Delete a hook; its URL stops working."""
+        self._request("DELETE", f"/api/v2/hooks/{_segment(hook_id)}")
+
+    # --- end Hooks ---
+
 
 def _stream_events(
     ws_url: str,
