@@ -151,6 +151,27 @@ client.get_subagent_status(7)              # process state, or {"status": "stopp
 client.list_subagent_runs(7)               # that subagent's runs
 ```
 
+## Tools
+
+```python
+tools = client.list_tools()               # {"data": [...], "meta": {...}}; meta explains an empty list
+client.tools_health(days=30, subagent_id=7)   # per-tool calls, failures, latency; both args optional
+```
+
+## Run webhooks
+
+The server POSTs run events (`run.waiting`, `run.completed`, `run.failed`, `run.superseded`) to your URL.
+
+```python
+hook = client.create_run_webhook("https://example.com/hook", events=["run.failed"], agent="support-bot")
+hook["secret"]                             # shown once, in this response only: store it
+client.list_run_webhooks()
+client.get_run_webhook(hook["id"])
+client.update_run_webhook(hook["id"], enabled=False)   # url, events, enabled
+client.test_run_webhook(hook["id"])        # {"status": "delivered"}, or "rejected" / "unreachable"
+client.delete_run_webhook(hook["id"])
+```
+
 ## Goals
 
 A goal is what one subagent works toward over many runs: a target, checks

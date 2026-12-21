@@ -725,6 +725,10 @@ def test_a_conversation_key_cannot_escape_its_path_segment(respx_mock, client, k
     lambda c: c.cancel_run(".."),
     lambda c: c.run_summary(".."),
     lambda c: c.fork_run("..", 1),
+    lambda c: c.get_run_webhook(".."),
+    lambda c: c.update_run_webhook("..", enabled=False),
+    lambda c: c.delete_run_webhook(".."),
+    lambda c: c.test_run_webhook(".."),
 ])
 @respx.mock(assert_all_called=False)
 def test_ids_in_paths_cannot_escape_their_segment(respx_mock, client, call):
@@ -840,3 +844,123 @@ def test_list_subagent_runs(client):
     runs = client.list_subagent_runs(7)
     assert [(r.run_id, r.status, r.agent_id) for r in runs] == [(42, "completed", 7)]
     assert route.calls.last.request.url.query == b""
+
+
+# --- Tools ---
+
+
+@respx.mock
+def test_list_tools_keeps_meta(client):
+    body = {"data": [{"name": "search"}], "meta": {"workers": 0, "llm_available": False}}
+    route = respx.get(f"{BASE_URL}/api/v2/tools").mock(return_value=httpx.Response(200, json=body))
+    assert client.list_tools() == body
+    assert route.calls.last.request.url.query == b""
+
+
+@respx.mock
+def test_tools_health_sends_only_given_params(client):
+    body = {"data": [{"tool": "search", "calls": 3}], "meta": {"days": 7}}
+    route = respx.get(f"{BASE_URL}/api/v2/tools/health").mock(return_value=httpx.Response(200, json=body))
+    assert client.tools_health() == body
+    assert route.calls.last.request.url.query == b""
+    client.tools_health(days=30, subagent_id=7)
+    assert dict(route.calls.last.request.url.params) == {"days": "30", "subagent_id": "7"}
+    client.tools_health(days=1)
+    assert dict(route.calls.last.request.url.params) == {"days": "1"}
+
+
+# --- Run webhooks ---
+
+
+@respx.mock
+def test_create_run_webhook(client):
+    route = respx.post(f"{BASE_URL}/api/v2/run_webhooks").mock(
+        return_value=httpx.Response(201, json={"data": {"id": 5, "secret": "whsec_x"}})
+    )
+    assert client.create_run_webhook("https://example.com/hook") == {"id": 5, "secret": "whsec_x"}
+    assert json.loads(route.calls.last.request.content) == {"url": "https://example.com/hook"}
+
+    client.create_run_webhook(
+        "https://example.com/hook", events=["run.failed"], enabled=False, agent="support-bot"
+    )
+    body = json.loads(route.calls.last.request.content)
+    assert body == {
+        "url": "https://example.com/hook",
+        "events": ["run.failed"],
+        "enabled": False,
+        "agent": "support-bot",
+    }
+    assert "secret" not in body
+
+
+@respx.mock
+def test_list_run_webhooks(client):
+    route = respx.get(f"{BASE_URL}/api/v2/run_webhooks").mock(
+        return_value=httpx.Response(200, json={"data": [{"id": 5}]})
+    )
+    assert client.list_run_webhooks() == [{"id": 5}]
+    assert route.calls.last.request.url.query == b""
+
+
+@respx.mock
+def test_get_run_webhook(client):
+    respx.get(f"{BASE_URL}/api/v2/run_webhooks/5").mock(
+        return_value=httpx.Response(200, json={"data": {"id": 5}})
+    )
+    assert client.get_run_webhook(5) == {"id": 5}
+
+
+@respx.mock
+def test_update_run_webhook_sends_only_given_fields(client):
+    route = respx.patch(f"{BASE_URL}/api/v2/run_webhooks/5").mock(
+        return_value=httpx.Response(200, json={"data": {"id": 5, "enabled": False}})
+    )
+    assert client.update_run_webhook(5, enabled=False) == {"id": 5, "enabled": False}
+    assert json.loads(route.calls.last.request.content) == {"enabled": False}
+    client.update_run_webhook(5, url="https://example.com/new", events=["run.completed"])
+    assert json.loads(route.calls.last.request.content) == {
+        "url": "https://example.com/new",
+        "events": ["run.completed"],
+    }
+
+
+@respx.mock
+def test_delete_run_webhook_accepts_204(client):
+    route = respx.delete(f"{BASE_URL}/api/v2/run_webhooks/5").mock(return_value=httpx.Response(204))
+    assert client.delete_run_webhook(5) is None
+    assert route.called
+
+
+@respx.mock
+def test_test_run_webhook_delivered(client):
+    route = respx.post(f"{BASE_URL}/api/v2/run_webhooks/5/test").mock(
+        return_value=httpx.Response(200, json={"data": {"status": "delivered"}})
+    )
+    assert client.test_run_webhook(5) == {"status": "delivered"}
+    assert route.calls.last.request.content == b""
+
+
+@respx.mock
+def test_test_run_webhook_returns_the_502_result(client):
+    route = respx.post(f"{BASE_URL}/api/v2/run_webhooks/5/test")
+    route.mock(return_value=httpx.Response(
+        502, json={"data": {"status": "rejected", "http_status": 500}}))
+    assert client.test_run_webhook(5) == {"status": "rejected", "http_status": 500}
+    route.mock(return_value=httpx.Response(
+        502, json={"data": {"status": "unreachable", "error": "econnrefused"}}))
+    assert client.test_run_webhook(5) == {"status": "unreachable", "error": "econnrefused"}
+
+
+@respx.mock
+def test_test_run_webhook_raises_on_other_errors(client):
+    route = respx.post(f"{BASE_URL}/api/v2/run_webhooks/5/test")
+    route.mock(return_value=httpx.Response(404, json={"error": "not found"}))
+    with pytest.raises(httpx.HTTPStatusError):
+        client.test_run_webhook(5)
+    route.mock(return_value=httpx.Response(401, json={"error": "unauthorized"}))
+    with pytest.raises(httpx.HTTPStatusError):
+        client.test_run_webhook(5)
+    # A 502 from a proxy, with no test result in it, is an error too.
+    route.mock(return_value=httpx.Response(502, text="Bad Gateway"))
+    with pytest.raises(httpx.HTTPStatusError):
+        client.test_run_webhook(5)
