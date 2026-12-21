@@ -1979,6 +1979,137 @@ class NornsClient:
 
     # --- end Agents API ---
 
+    # --- Tools ---
+
+    def list_tools(self) -> dict:
+        """The tools a subagent in this account can call right now.
+
+        Returns the whole response body, ``{"data": [tool, ...], "meta": {...}}``,
+        not just the list: ``meta`` says how many workers are connected and
+        whether an LLM worker is available, which is what explains an empty
+        ``data`` (worker tools exist only while their worker is connected).
+
+        Example:
+            tools = client.list_tools()
+            for tool in tools["data"]:
+                print(tool["name"])
+            print(tools["meta"])
+        """
+        resp = self._request("GET", "/api/v2/tools")
+        return resp.json()
+
+    def tools_health(self, *, days: int | None = None, subagent_id: int | None = None) -> dict:
+        """Per-tool health over a window: calls, failures, latency, result
+        size and the tokens results add to context.
+
+        ``days`` is the window (the server defaults to 7 and caps it at 90);
+        ``subagent_id`` narrows it to one subagent. Only what is given is sent.
+        Returns the whole response body, ``{"data": [row, ...], "meta": {"days": N}}``,
+        so the window the server actually used is not lost.
+        """
+        params: dict = {}
+        if days is not None:
+            params["days"] = days
+        if subagent_id is not None:
+            params["subagent_id"] = subagent_id
+        resp = self._request("GET", "/api/v2/tools/health", params=params or None)
+        return resp.json()
+
+    # --- end Tools ---
+
+    # --- Run webhooks ---
+    # The server POSTs run events (run.waiting, run.completed, run.failed,
+    # run.superseded) to your URL.
+
+    def create_run_webhook(
+        self,
+        url: str,
+        *,
+        events: list[str] | None = None,
+        enabled: bool | None = None,
+        agent: int | str | None = None,
+    ) -> dict:
+        """Create a run webhook and return it.
+
+        ``url`` must be http(s). ``events`` is a subset of ``run.waiting``,
+        ``run.completed``, ``run.failed`` and ``run.superseded``; ``agent`` is
+        an agent id or slug (a key over all agents may leave it out, and the
+        webhook then hears every agent). Only the fields given are sent.
+
+        The server generates the signing secret. It is in the returned dict
+        (``"secret"``) in this response only and is never shown again, so
+        store it now. The client cannot choose one.
+        """
+        body: dict = {"url": url}
+        if events is not None:
+            body["events"] = events
+        if enabled is not None:
+            body["enabled"] = enabled
+        if agent is not None:
+            body["agent"] = agent
+        resp = self._request("POST", "/api/v2/run_webhooks", json=body)
+        return resp.json()["data"]
+
+    def list_run_webhooks(self) -> list[dict]:
+        """The run webhooks this key can see. The server takes no filters."""
+        resp = self._request("GET", "/api/v2/run_webhooks")
+        return resp.json()["data"]
+
+    def get_run_webhook(self, webhook_id: int | str) -> dict:
+        """One run webhook (without its secret)."""
+        resp = self._request("GET", f"/api/v2/run_webhooks/{_segment(webhook_id)}")
+        return resp.json()["data"]
+
+    def update_run_webhook(
+        self,
+        webhook_id: int | str,
+        *,
+        url: str | None = None,
+        events: list[str] | None = None,
+        enabled: bool | None = None,
+    ) -> dict:
+        """Change a run webhook and return it. Only ``url``, ``events`` and
+        ``enabled`` can change; only the ones given are sent, so
+        ``enabled=False`` disables it. The secret and the agent are fixed."""
+        body: dict = {}
+        if url is not None:
+            body["url"] = url
+        if events is not None:
+            body["events"] = events
+        if enabled is not None:
+            body["enabled"] = enabled
+        resp = self._request("PATCH", f"/api/v2/run_webhooks/{_segment(webhook_id)}", json=body)
+        return resp.json()["data"]
+
+    def delete_run_webhook(self, webhook_id: int | str) -> None:
+        """Delete a run webhook."""
+        self._request("DELETE", f"/api/v2/run_webhooks/{_segment(webhook_id)}")
+
+    def test_run_webhook(self, webhook_id: int | str) -> dict:
+        """Deliver a sample ``run.test`` event to the webhook now and report
+        what happened. Returns the result dict, one of:
+
+        - ``{"status": "delivered"}``
+        - ``{"status": "rejected", "http_status": 500}`` (the receiver answered non-2xx)
+        - ``{"status": "unreachable", "error": "..."}``
+
+        The server answers the last two with HTTP 502, but that body *is* the
+        result of the test, so it is returned, not raised. Other errors (401,
+        404, ...) raise ``httpx.HTTPStatusError``.
+        """
+        resp = self._client.request("POST", f"/api/v2/run_webhooks/{_segment(webhook_id)}/test")
+        if resp.status_code == 502:
+            try:
+                data = resp.json()["data"]
+            except (ValueError, KeyError, TypeError):
+                data = None
+            if isinstance(data, dict) and "status" in data:
+                return data
+        resp.raise_for_status()
+        return resp.json()["data"]
+
+    # --- end Run webhooks ---
+
 
 def _stream_events(
     ws_url: str,
