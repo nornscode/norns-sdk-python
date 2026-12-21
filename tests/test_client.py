@@ -729,6 +729,13 @@ def test_a_conversation_key_cannot_escape_its_path_segment(respx_mock, client, k
     lambda c: c.update_run_webhook("..", enabled=False),
     lambda c: c.delete_run_webhook(".."),
     lambda c: c.test_run_webhook(".."),
+    lambda c: c.get_connection(".."),
+    lambda c: c.update_connection("..", enabled=False),
+    lambda c: c.delete_connection(".."),
+    lambda c: c.list_connection_messages(".."),
+    lambda c: c.create_connection_route("..", "triage"),
+    lambda c: c.delete_connection_route("..", 3),
+    lambda c: c.delete_connection_route(3, ".."),
 ])
 @respx.mock(assert_all_called=False)
 def test_ids_in_paths_cannot_escape_their_segment(respx_mock, client, call):
@@ -964,3 +971,99 @@ def test_test_run_webhook_raises_on_other_errors(client):
     route.mock(return_value=httpx.Response(502, text="Bad Gateway"))
     with pytest.raises(httpx.HTTPStatusError):
         client.test_run_webhook(5)
+
+
+@respx.mock
+def test_list_connectors(client):
+    route = respx.get(f"{BASE_URL}/api/v2/connectors").mock(
+        return_value=httpx.Response(200, json={"data": [{"name": "slack"}]}))
+    assert client.list_connectors() == [{"name": "slack"}]
+    assert route.calls.last.request.url.query == b""
+
+
+@respx.mock
+def test_create_connection_sends_only_given_fields(client):
+    route = respx.post(f"{BASE_URL}/api/v2/connections").mock(
+        return_value=httpx.Response(201, json={"data": {"id": 4}}))
+    assert client.create_connection("support", "slack") == {"id": 4}
+    assert json.loads(route.calls.last.request.content) == {"name": "support", "connector": "slack"}
+    client.create_connection(
+        "support", "slack", config={"channel": "c1"}, enabled=False, hosted=True,
+        secrets={"token": "xoxb"}, agent="support-bot",
+    )
+    assert json.loads(route.calls.last.request.content) == {
+        "name": "support", "connector": "slack", "config": {"channel": "c1"},
+        "enabled": False, "hosted": True, "secrets": {"token": "xoxb"}, "agent": "support-bot",
+    }
+
+
+@respx.mock
+def test_list_connections(client):
+    route = respx.get(f"{BASE_URL}/api/v2/connections").mock(
+        return_value=httpx.Response(200, json={"data": [{"id": 4}]}))
+    assert client.list_connections() == [{"id": 4}]
+    assert route.calls.last.request.url.query == b""
+
+
+@respx.mock
+def test_get_connection(client):
+    respx.get(f"{BASE_URL}/api/v2/connections/4").mock(
+        return_value=httpx.Response(200, json={"data": {"id": 4, "bindings": []}}))
+    assert client.get_connection(4) == {"id": 4, "bindings": []}
+
+
+@respx.mock
+def test_update_connection_sends_agent_only_when_given(client):
+    route = respx.patch(f"{BASE_URL}/api/v2/connections/4").mock(
+        return_value=httpx.Response(200, json={"data": {"id": 4}}))
+    assert client.update_connection(4, enabled=False) == {"id": 4}
+    assert json.loads(route.calls.last.request.content) == {"enabled": False}
+    client.update_connection(4, agent="")
+    assert json.loads(route.calls.last.request.content) == {"agent": ""}
+    client.update_connection(4, agent=None)
+    assert json.loads(route.calls.last.request.content) == {"agent": None}
+    client.update_connection(
+        4, name="n", config={"a": 1}, hosted=False, secrets={"k": "v"}, agent="support-bot")
+    assert json.loads(route.calls.last.request.content) == {
+        "name": "n", "config": {"a": 1}, "hosted": False, "secrets": {"k": "v"}, "agent": "support-bot",
+    }
+
+
+@respx.mock
+def test_delete_connection_accepts_204(client):
+    route = respx.delete(f"{BASE_URL}/api/v2/connections/4").mock(return_value=httpx.Response(204))
+    assert client.delete_connection(4) is None
+    assert route.called
+
+
+@respx.mock
+def test_list_connection_messages(client):
+    route = respx.get(f"{BASE_URL}/api/v2/connections/4/messages").mock(
+        return_value=httpx.Response(200, json={"data": [{"id": 1}]}))
+    assert client.list_connection_messages(4) == [{"id": 1}]
+    assert route.calls.last.request.url.query == b""
+    client.list_connection_messages(4, limit=10)
+    assert route.calls.last.request.url.params["limit"] == "10"
+
+
+@respx.mock
+def test_create_connection_route(client):
+    route = respx.post(f"{BASE_URL}/api/v2/connections/4/routes").mock(
+        return_value=httpx.Response(201, json={"data": {"id": 9}}))
+    assert client.create_connection_route(4, "triage") == {"id": 9}
+    assert json.loads(route.calls.last.request.content) == {"subagent": "triage"}
+    client.create_connection_route(
+        4, "triage", agent="support-bot", match={"channel": "c1"}, conversation="thread")
+    assert json.loads(route.calls.last.request.content) == {
+        "subagent": "triage", "agent": "support-bot", "match": {"channel": "c1"}, "conversation": "thread",
+    }
+    route.mock(return_value=httpx.Response(422, json={"error": {"subagent": ["is not a live subagent"]}}))
+    with pytest.raises(httpx.HTTPStatusError):
+        client.create_connection_route(4, "nope")
+
+
+@respx.mock
+def test_delete_connection_route_accepts_204(client):
+    route = respx.delete(f"{BASE_URL}/api/v2/connections/4/routes/9").mock(return_value=httpx.Response(204))
+    assert client.delete_connection_route(4, 9) is None
+    assert route.called

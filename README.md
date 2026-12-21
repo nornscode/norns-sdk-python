@@ -172,6 +172,25 @@ client.test_run_webhook(hook["id"])        # {"status": "delivered"}, or "reject
 client.delete_run_webhook(hook["id"])
 ```
 
+## Connectors and connections
+
+```python
+client.list_connectors()                   # the connector kinds
+conn = client.create_connection(
+    "support", "slack", config={"channel": "C1"}, secrets={"token": "xoxb-..."}, agent="support-bot",
+)                                          # secrets are write-only; optional: config, enabled, hosted, secrets, agent
+client.list_connections()
+client.get_connection(conn["id"])          # includes `bindings`
+client.update_connection(conn["id"], enabled=False)   # name, config, enabled, hosted, secrets, agent
+client.update_connection(conn["id"], agent="")        # "" or None: any agent may use it (all-agent key)
+client.list_connection_messages(conn["id"], limit=20) # server default 50, clamped to 1..200
+route = client.create_connection_route(conn["id"], "triage", agent="support-bot", match={"channel": "C1"})
+client.delete_connection_route(conn["id"], route["id"])
+client.delete_connection(conn["id"])
+```
+
+Leaving `agent` out of `update_connection` keeps who may use the connection; passing it, even as `""`, changes it.
+
 ## Goals
 
 A goal is what one subagent works toward over many runs: a target, checks
