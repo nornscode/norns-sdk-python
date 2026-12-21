@@ -185,6 +185,18 @@ client.spend("pls")                     # this hour's and today's spend against 
 Over a cap, the run fails with `budget_exceeded` and the Agent pauses until
 the hour or day ends. Setting caps needs a key over every Agent.
 
+## Agents
+
+```python
+client.list_agent_records()              # the Agents this key can see (archived=True for archived)
+client.create_agent(name="Pls", slug="pls", workers="shared")
+client.get_agent_record("pls")           # with its subagents
+client.get_agent_definition("pls")       # latest definition version
+client.list_agent_versions("pls")
+client.delete_agent("pls")               # force=True archives despite a run under way
+client.restore_agent("pls")              # un-archives; returns restored and skipped
+```
+
 ## Tools
 
 The `@tool` decorator infers JSON Schema from type hints. The docstring becomes the tool description the LLM sees.

@@ -1894,6 +1894,62 @@ class NornsClient:
         yield from _stream_events(self._ws_url, self.api_key, agent_id, run_id, timeout)
 
 
+    # --- Agents API: /api/v2/agents ---
+    # The Agent itself (not a subagent). list_agents and get_agent above read
+    # /api/v2/subagents, so these are named *_agent_records / get_agent_record.
+
+    def list_agent_records(self, *, archived: bool = False) -> list[dict]:
+        """The Agents this key can see; `archived=True` lists the archived ones."""
+        params = {"archived": "true"} if archived else None
+        resp = self._request("GET", "/api/v2/agents", params=params)
+        return resp.json()["data"]
+
+    def create_agent(
+        self,
+        *,
+        name: str | None = None,
+        slug: str | None = None,
+        workers: str | None = None,
+        definition_owner: str | None = None,
+    ) -> dict:
+        """Create an Agent. Only the fields given are sent."""
+        given = {"name": name, "slug": slug, "workers": workers, "definition_owner": definition_owner}
+        body = {k: v for k, v in given.items() if v is not None}
+        resp = self._request("POST", "/api/v2/agents", json=body)
+        return resp.json()["data"]
+
+    def get_agent_record(self, agent: int | str) -> dict:
+        """An Agent by id or slug, with its `subagents`."""
+        resp = self._request("GET", f"/api/v2/agents/{_segment(agent)}")
+        return resp.json()["data"]
+
+    def delete_agent(self, agent: int | str, *, force: bool = False) -> None:
+        """Delete an Agent, or archive it if it ever held a subagent.
+        `force=True` archives even with a subagent run under way."""
+        params = {"force": "true"} if force else None
+        self._request("DELETE", f"/api/v2/agents/{_segment(agent)}", params=params)
+
+    def restore_agent(self, agent: int | str) -> dict:
+        """Restore an archived Agent and the subagents archived with it. The
+        Agent, plus `restored` and `skipped`."""
+        resp = self._request("POST", f"/api/v2/agents/{_segment(agent)}/restore")
+        return resp.json()["data"]
+
+    def get_agent_definition(self, agent: int | str) -> dict:
+        """The Agent's latest definition version: `number`, `diff`, `summary`,
+        `inserted_at` and `definition`."""
+        resp = self._request("GET", f"/api/v2/agents/{_segment(agent)}/definition")
+        return resp.json()["data"]
+
+    def list_agent_versions(self, agent: int | str) -> list[dict]:
+        """The Agent's definition versions: `number`, `diff`, `summary`,
+        `inserted_at` each."""
+        resp = self._request("GET", f"/api/v2/agents/{_segment(agent)}/versions")
+        return resp.json()["data"]
+
+    # --- end Agents API ---
+
+
 def _stream_events(
     ws_url: str,
     api_key: str,
