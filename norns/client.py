@@ -2622,6 +2622,18 @@ class NornsClient:
         resp = self._request("POST", "/api/v2/events", json=body)
         return resp.json()
 
+    def list_events(self, event: str | None = None, limit: int | None = None) -> list[dict]:
+        """Recent events with their deliveries, newest first. ``event`` (an
+        event name filter) and ``limit`` are sent only when given; the server
+        defaults ``limit`` to 50 and clamps it to 1..200."""
+        params = {}
+        if event is not None:
+            params["event"] = event
+        if limit is not None:
+            params["limit"] = limit
+        resp = self._request("GET", "/api/v2/events", params=params or None)
+        return resp.json()["data"]
+
     # --- end Events ---
 
     # --- Hooks ---
