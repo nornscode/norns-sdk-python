@@ -1666,3 +1666,14 @@ def test_wake_serverless_worker_returns_data_on_202(client):
     assert client.wake_serverless_worker(3) == {"worker_id": "w1", "status": "waking"}
     assert route.calls.last.request.method == "POST"
     assert route.calls.last.request.content == b""
+
+
+@respx.mock
+def test_list_events_sends_only_given_filters(client):
+    events = [{"id": 3, "event": "steward.pr_waiting", "source": "agent", "deliveries": []}]
+    route = respx.get(f"{BASE_URL}/api/v2/events").mock(
+        return_value=httpx.Response(200, json={"data": events}))
+    assert client.list_events() == events
+    assert dict(route.calls.last.request.url.params) == {}
+    client.list_events("goal.report", limit=10)
+    assert dict(route.calls.last.request.url.params) == {"event": "goal.report", "limit": "10"}
