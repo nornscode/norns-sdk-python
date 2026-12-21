@@ -458,7 +458,7 @@ agent = Agent(
     max_tokens=8192,                 # ceiling on one response
     allowed_tools=["search"],        # offer only these of its tools (default: every tool)
     packs=["coding"],                # and every tool in these packs
-    builtins=["ask_human"],          # only these Norns built-ins (default: all but ask_agent)
+    builtins=["ask_human"],          # only these Norns built-ins (default: all but ask_agent, publish)
     subagents={"mode": "disabled"},  # launch_agent / list_agents policy (default: open)
 )
 ```
@@ -502,7 +502,28 @@ and the `schedule` tools) are not in `allowed_tools`: every agent gets all
 of them unless `builtins` names the ones it gets. `builtins=[]` gives it
 none. Give an agent that talks to people other than its owner only what it
 needs, since `inspect_run` and the history tools read every run of the
-Agent. `ask_agent` is the exception: an agent gets it only by naming it.
+Agent. `ask_agent` and `publish` are the exceptions: an agent gets them only by naming them.
+
+### Publishing events
+
+An agent that names `publish` in `builtins` can announce an event without
+knowing who listens. Its name gets the Agent's slug in front
+(`publish(event="pr_waiting", payload={...})` from the `steward` Agent is
+`steward.pr_waiting`). Any of the Agent's own subagents can subscribe with an
+event trigger; another Agent needs a grant at the `events` door first:
+
+```python
+# steward lets pls subscribe to its events.
+client.grant("steward", "pls", door="events")
+client.create_trigger(manager_id, name="steward-prs", kind="event",
+                      event="steward.pr_waiting",
+                      message="[scheduled] {{repo}}: {{summary}} {{url}}")
+```
+
+A delivery to a busy conversation, or to a paused Agent or goal, waits and
+is retried rather than dropped. `client.list_events()` shows the latest
+events and where each one went; `client.send_event(name, payload)` publishes
+one from outside.
 
 ### Asking another Agent
 

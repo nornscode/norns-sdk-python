@@ -2604,12 +2604,15 @@ class NornsClient:
     # --- Events ---
 
     def send_event(self, event: str, payload: dict | None = None) -> dict:
-        """Deliver an event to the account's event triggers and return the
+        """Publish an event to the account's event triggers and return the
         server's answer (the whole body, not under ``data``):
-        ``{"status": "accepted", "event": name, "fired": [...], "skipped": [...]}``.
-        ``fired`` are the triggers that started a run; ``skipped`` are ones
-        that matched but did not (a busy conversation, most often). An event
-        nobody subscribed to is accepted with both lists empty.
+        ``{"status": "accepted", "event": name, "event_id": id, "fired": [...],
+        "queued": [...], "skipped": [...]}``. ``fired`` are the triggers that
+        started a run; ``queued`` are ones whose conversation was busy (or
+        whose Agent or goal is paused): their delivery waits and is retried;
+        ``skipped`` are ones that matched but will not run. An event nobody
+        subscribed to is accepted with the lists empty. Every event is logged:
+        see :meth:`list_events`.
 
         ``event`` is a lowercase name (``[a-z0-9][a-z0-9_.:-]{0,99}``).
         ``payload`` must be a JSON object and is sent only when given. A
@@ -2623,10 +2626,18 @@ class NornsClient:
         return resp.json()
 
     def list_events(self, event: str | None = None, limit: int | None = None) -> list[dict]:
-        """Recent events with their deliveries, newest first. ``event`` (an
-        event name filter) and ``limit`` are sent only when given; the server
-        defaults ``limit`` to 50 and clamps it to 1..200."""
-        params = {}
+        """The latest events, newest first: ones agents published (with the
+        ``publish`` built-in), Norns's own (``goal.report``) and ones sent
+        with :meth:`send_event`. Each has ``id``, ``event``, ``payload``,
+        ``source`` (``agent``, ``core`` or ``api``), ``agent`` (the
+        publisher's slug), ``run_id``, ``at`` and ``deliveries`` (one per
+        trigger reached: ``trigger_id``, ``status`` ``delivered``,
+        ``pending``, ``failed`` or ``dropped``, ``run_id``, ``attempts``,
+        ``error``). ``event`` keeps one name; ``limit`` is capped at 200 by
+        the server (default 50). A key scoped to some Agents sees their
+        events and the deliveries to their triggers.
+        """
+        params: dict = {}
         if event is not None:
             params["event"] = event
         if limit is not None:
