@@ -736,6 +736,13 @@ def test_a_conversation_key_cannot_escape_its_path_segment(respx_mock, client, k
     lambda c: c.create_connection_route("..", "triage"),
     lambda c: c.delete_connection_route("..", 3),
     lambda c: c.delete_connection_route(3, ".."),
+    lambda c: c.get_oauth_provider(".."),
+    lambda c: c.update_oauth_provider("..", name="x"),
+    lambda c: c.delete_oauth_provider(".."),
+    lambda c: c.delete_oauth_grant(".."),
+    lambda c: c.get_credential(".."),
+    lambda c: c.update_credential("..", hosts=["a.com"]),
+    lambda c: c.delete_credential(".."),
 ])
 @respx.mock(assert_all_called=False)
 def test_ids_in_paths_cannot_escape_their_segment(respx_mock, client, call):
@@ -1066,4 +1073,180 @@ def test_create_connection_route(client):
 def test_delete_connection_route_accepts_204(client):
     route = respx.delete(f"{BASE_URL}/api/v2/connections/4/routes/9").mock(return_value=httpx.Response(204))
     assert client.delete_connection_route(4, 9) is None
+    assert route.called
+
+
+# --- OAuth providers ---
+
+
+@respx.mock
+def test_create_oauth_provider_sends_only_given_fields(client):
+    route = respx.post(f"{BASE_URL}/api/v2/oauth/providers").mock(
+        return_value=httpx.Response(201, json={"data": {"id": 1, "client_secret_set": True}}))
+    assert client.create_oauth_provider(preset="github", client_id="cid", client_secret="s3") == {
+        "id": 1, "client_secret_set": True}
+    assert json.loads(route.calls.last.request.content) == {
+        "preset": "github", "client_id": "cid", "client_secret": "s3"}
+
+
+@respx.mock
+def test_create_oauth_provider_with_all_fields(client):
+    route = respx.post(f"{BASE_URL}/api/v2/oauth/providers").mock(
+        return_value=httpx.Response(201, json={"data": {"id": 2}}))
+    client.create_oauth_provider(
+        "acme", preset="google", authorize_url="https://a/auth", token_url="https://a/token",
+        userinfo_url="https://a/me", client_id="cid", client_secret="s3",
+        scopes=["a", "b"], auth_params={"prompt": "consent"}, agent="support-bot")
+    assert json.loads(route.calls.last.request.content) == {
+        "name": "acme", "preset": "google", "authorize_url": "https://a/auth",
+        "token_url": "https://a/token", "userinfo_url": "https://a/me", "client_id": "cid",
+        "client_secret": "s3", "scopes": ["a", "b"], "auth_params": {"prompt": "consent"},
+        "agent": "support-bot"}
+    route.mock(return_value=httpx.Response(422, json={"error": {"client_id": ["can't be blank"]}}))
+    with pytest.raises(httpx.HTTPStatusError):
+        client.create_oauth_provider("x")
+
+
+@respx.mock
+def test_list_oauth_providers(client):
+    route = respx.get(f"{BASE_URL}/api/v2/oauth/providers").mock(
+        return_value=httpx.Response(200, json={"data": [{"id": 1}]}))
+    assert client.list_oauth_providers() == [{"id": 1}]
+    assert route.calls.last.request.url.query == b""
+
+
+@respx.mock
+def test_get_oauth_provider(client):
+    respx.get(f"{BASE_URL}/api/v2/oauth/providers/3").mock(
+        return_value=httpx.Response(200, json={"data": {"id": 3}}))
+    assert client.get_oauth_provider(3) == {"id": 3}
+
+
+@respx.mock
+def test_get_oauth_provider_404(client):
+    respx.get(f"{BASE_URL}/api/v2/oauth/providers/9").mock(
+        return_value=httpx.Response(404, json={"error": "not found"}))
+    with pytest.raises(httpx.HTTPStatusError):
+        client.get_oauth_provider(9)
+
+
+@respx.mock
+def test_update_oauth_provider_sends_only_given_fields(client):
+    route = respx.patch(f"{BASE_URL}/api/v2/oauth/providers/3").mock(
+        return_value=httpx.Response(200, json={"data": {"id": 3}}))
+    assert client.update_oauth_provider(3) == {"id": 3}
+    assert json.loads(route.calls.last.request.content) == {}
+    client.update_oauth_provider(3, client_secret="new", scopes=[])
+    assert json.loads(route.calls.last.request.content) == {"client_secret": "new", "scopes": []}
+
+
+@respx.mock
+def test_update_oauth_provider_with_all_fields(client):
+    route = respx.patch(f"{BASE_URL}/api/v2/oauth/providers/3").mock(
+        return_value=httpx.Response(200, json={"data": {"id": 3}}))
+    client.update_oauth_provider(
+        3, name="n", authorize_url="https://a/auth", token_url="https://a/token",
+        userinfo_url="https://a/me", client_id="c", client_secret="s",
+        scopes=["x"], auth_params={})
+    assert json.loads(route.calls.last.request.content) == {
+        "name": "n", "authorize_url": "https://a/auth", "token_url": "https://a/token",
+        "userinfo_url": "https://a/me", "client_id": "c", "client_secret": "s",
+        "scopes": ["x"], "auth_params": {}}
+
+
+@respx.mock
+def test_update_oauth_provider_sends_userinfo_url_null_only_when_given(client):
+    route = respx.patch(f"{BASE_URL}/api/v2/oauth/providers/3").mock(
+        return_value=httpx.Response(200, json={"data": {"id": 3}}))
+    client.update_oauth_provider(3, name="n")
+    assert "userinfo_url" not in json.loads(route.calls.last.request.content)
+    client.update_oauth_provider(3, userinfo_url=None)
+    assert json.loads(route.calls.last.request.content) == {"userinfo_url": None}
+
+
+@respx.mock
+def test_delete_oauth_provider_accepts_204(client):
+    route = respx.delete(f"{BASE_URL}/api/v2/oauth/providers/3").mock(return_value=httpx.Response(204))
+    assert client.delete_oauth_provider(3) is None
+    assert route.called
+
+
+# --- OAuth grants ---
+
+
+@respx.mock
+def test_list_oauth_grants(client):
+    route = respx.get(f"{BASE_URL}/api/v2/oauth/grants").mock(
+        return_value=httpx.Response(200, json={"data": [{"id": 5, "status": "active"}]}))
+    assert client.list_oauth_grants() == [{"id": 5, "status": "active"}]
+    assert route.calls.last.request.url.query == b""
+
+
+@respx.mock
+def test_delete_oauth_grant_accepts_204(client):
+    route = respx.delete(f"{BASE_URL}/api/v2/oauth/grants/5").mock(return_value=httpx.Response(204))
+    assert client.delete_oauth_grant(5) is None
+    assert route.called
+
+
+# --- Credentials ---
+
+
+@respx.mock
+def test_create_credential_sends_only_given_fields(client):
+    route = respx.post(f"{BASE_URL}/api/v2/credentials").mock(
+        return_value=httpx.Response(201, json={"data": {"id": 1, "secret_set": True}}))
+    assert client.create_credential("stripe", hosts=["api.stripe.com"], secret="sk") == {
+        "id": 1, "secret_set": True}
+    assert json.loads(route.calls.last.request.content) == {
+        "name": "stripe", "hosts": ["api.stripe.com"], "secret": "sk"}
+
+
+@respx.mock
+def test_create_credential_with_all_fields(client):
+    route = respx.post(f"{BASE_URL}/api/v2/credentials").mock(
+        return_value=httpx.Response(201, json={"data": {"id": 2}}))
+    client.create_credential(
+        "gh", hosts=["api.github.com"], oauth_provider="github", kind="github_app",
+        app_id="123", secret="pem", agent=4)
+    assert json.loads(route.calls.last.request.content) == {
+        "name": "gh", "hosts": ["api.github.com"], "oauth_provider": "github",
+        "kind": "github_app", "app_id": "123", "secret": "pem", "agent": 4}
+    route.mock(return_value=httpx.Response(422, json={"error": {"hosts": ["name at least one host"]}}))
+    with pytest.raises(httpx.HTTPStatusError):
+        client.create_credential("x")
+
+
+@respx.mock
+def test_list_credentials(client):
+    route = respx.get(f"{BASE_URL}/api/v2/credentials").mock(
+        return_value=httpx.Response(200, json={"data": [{"id": 1}]}))
+    assert client.list_credentials() == [{"id": 1}]
+    assert route.calls.last.request.url.query == b""
+
+
+@respx.mock
+def test_get_credential(client):
+    respx.get(f"{BASE_URL}/api/v2/credentials/3").mock(
+        return_value=httpx.Response(200, json={"data": {"id": 3}}))
+    assert client.get_credential(3) == {"id": 3}
+
+
+@respx.mock
+def test_update_credential_sends_only_given_fields(client):
+    route = respx.patch(f"{BASE_URL}/api/v2/credentials/3").mock(
+        return_value=httpx.Response(200, json={"data": {"id": 3}}))
+    assert client.update_credential(3, secret="rotated") == {"id": 3}
+    assert json.loads(route.calls.last.request.content) == {"secret": "rotated"}
+    client.update_credential(3, hosts=["a.com"], app_id="9", secret="s")
+    assert json.loads(route.calls.last.request.content) == {
+        "hosts": ["a.com"], "app_id": "9", "secret": "s"}
+    client.update_credential(3)
+    assert json.loads(route.calls.last.request.content) == {}
+
+
+@respx.mock
+def test_delete_credential_accepts_204(client):
+    route = respx.delete(f"{BASE_URL}/api/v2/credentials/3").mock(return_value=httpx.Response(204))
+    assert client.delete_credential(3) is None
     assert route.called
