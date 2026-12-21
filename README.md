@@ -673,6 +673,26 @@ Write your own by subclassing `norns.connectors.Connector` with `listen`
 (hold the listener, `await conn.emit(Inbound(...))`) and `send`. See
 `norns/connectors/__init__.py` and Norns's `docs/connections.md`.
 
+## Serverless workers
+
+A worker that sleeps between jobs (a function, a container that scales to
+zero) is declared once and Norns wakes it with a signed request to its
+`wake_url`. These calls need a key over every agent:
+
+```python
+client = NornsClient(url, api_key=admin_key)
+worker = client.create_serverless_worker(
+    "report-fn", "https://fn.example.com/wake",
+    tools=[{"name": "report", "description": "Build the report",
+            "input_schema": {"type": "object"}}],
+)
+secret = worker["secret"]   # shown once: store it to verify the wake signature
+
+client.list_serverless_workers()                 # listed here, not in list_workers()
+client.wake_serverless_worker(worker["id"])      # queued; it connects shortly after
+client.delete_serverless_worker(worker["id"])
+```
+
 ## Docs
 
 - [Messaging client design](docs/messaging-client-design.md)
