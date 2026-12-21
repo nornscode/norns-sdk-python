@@ -1392,6 +1392,26 @@ def test_send_event_returns_the_whole_body(client):
 
 
 @respx.mock
+def test_list_events(client):
+    route = respx.get(f"{BASE_URL}/api/v2/events").mock(
+        return_value=httpx.Response(200, json={"data": [{"id": 1, "deliveries": []}]}))
+    assert client.list_events() == [{"id": 1, "deliveries": []}]
+    assert route.calls.last.request.method == "GET"
+    assert route.calls.last.request.url.path == "/api/v2/events"
+    assert route.calls.last.request.url.query == b""
+
+
+@respx.mock
+def test_list_events_passes_event_and_limit(client):
+    route = respx.get(f"{BASE_URL}/api/v2/events").mock(
+        return_value=httpx.Response(200, json={"data": []}))
+    assert client.list_events(event="push.main", limit=5) == []
+    params = route.calls.last.request.url.params
+    assert params["event"] == "push.main"
+    assert params["limit"] == "5"
+
+
+@respx.mock
 def test_send_event_raises_on_422(client):
     respx.post(f"{BASE_URL}/api/v2/events").mock(
         return_value=httpx.Response(422, json={"error": {"event": ["is required"]}}))

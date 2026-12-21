@@ -232,6 +232,7 @@ client.delete_trigger(trig["id"])
 
 client.send_event("push.main", {"repo": "norns"})     # payload is optional
 # {"status": "accepted", "event": "push.main", "fired": [...], "skipped": [...]}
+client.list_events(event="push.main", limit=20)  # newest first, with deliveries; both optional, limit clamped to 1..200
 
 hook = client.create_hook(
     7, "github", message_path="$.head_commit.message", signature_type="github", signing_secret="s3cret",
