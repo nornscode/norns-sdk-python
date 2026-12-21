@@ -191,6 +191,29 @@ client.delete_connection(conn["id"])
 
 Leaving `agent` out of `update_connection` keeps who may use the connection; passing it, even as `""`, changes it.
 
+## OAuth providers, grants and credentials
+
+```python
+prov = client.create_oauth_provider(
+    preset="github", client_id="...", client_secret="...", agent="support-bot",
+)                                          # client_secret is write-only (responses have client_secret_set)
+client.list_oauth_providers()
+client.get_oauth_provider(prov["id"])
+client.update_oauth_provider(prov["id"], scopes=["repo"], client_secret="rotated")
+client.update_oauth_provider(prov["id"], userinfo_url=None)  # null clears it; leaving it out keeps it
+client.list_oauth_grants()                 # what people signed in with these apps
+client.delete_oauth_grant(grant_id)        # revokes the grant
+client.delete_oauth_provider(prov["id"])
+
+cred = client.create_credential(
+    "stripe", hosts=["api.stripe.com"], secret="sk_live_...", agent="support-bot",
+)                                          # secret is write-only (responses have secret_set); kind: "secret" or "github_app"
+client.list_credentials()
+client.get_credential(cred["id"])
+client.update_credential(cred["id"], hosts=["api.stripe.com"], secret="rotated")  # hosts, app_id, secret
+client.delete_credential(cred["id"])
+```
+
 ## Goals
 
 A goal is what one subagent works toward over many runs: a target, checks

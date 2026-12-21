@@ -2244,6 +2244,226 @@ class NornsClient:
     # --- end Connections ---
 
 
+    # --- OAuth providers ---
+    # An OAuth app an account registers once per service, so people can sign
+    # their own accounts in from a conversation.
+
+    def create_oauth_provider(
+        self,
+        name: str | None = None,
+        *,
+        preset: str | None = None,
+        authorize_url: str | None = None,
+        token_url: str | None = None,
+        userinfo_url: str | None = None,
+        client_id: str | None = None,
+        client_secret: str | None = None,
+        scopes: list[str] | None = None,
+        auth_params: dict[str, str] | None = None,
+        agent: int | str | None = None,
+    ) -> dict:
+        """Register an OAuth app and return it. Only the fields given are
+        sent; the server validates them.
+
+        ``preset`` names a built-in service (the server lists the valid ones
+        in its 422) and fills in the URLs and scopes left out; without one,
+        ``authorize_url``, ``token_url`` and ``client_id`` are required. URLs
+        must be https. ``name`` is lowercase letters, digits, ``-`` and ``_``
+        and defaults to ``preset`` on the server. ``scopes`` is a list of
+        strings and ``auth_params`` a dict of extra authorize-URL parameters.
+
+        ``client_secret`` is write-only: it is never returned, only
+        ``client_secret_set``. ``agent`` is an agent id or slug; a key over
+        all agents may leave it out, and every agent may then use the app.
+        """
+        body: dict = {}
+        if name is not None:
+            body["name"] = name
+        if preset is not None:
+            body["preset"] = preset
+        if authorize_url is not None:
+            body["authorize_url"] = authorize_url
+        if token_url is not None:
+            body["token_url"] = token_url
+        if userinfo_url is not None:
+            body["userinfo_url"] = userinfo_url
+        if client_id is not None:
+            body["client_id"] = client_id
+        if client_secret is not None:
+            body["client_secret"] = client_secret
+        if scopes is not None:
+            body["scopes"] = scopes
+        if auth_params is not None:
+            body["auth_params"] = auth_params
+        if agent is not None:
+            body["agent"] = agent
+        resp = self._request("POST", "/api/v2/oauth/providers", json=body)
+        return resp.json()["data"]
+
+    def list_oauth_providers(self) -> list[dict]:
+        """The OAuth apps this key can see. The server takes no filters."""
+        resp = self._request("GET", "/api/v2/oauth/providers")
+        return resp.json()["data"]
+
+    def get_oauth_provider(self, provider_id: int | str) -> dict:
+        """One OAuth app. ``client_secret_set`` says whether a secret is
+        stored; the secret itself is never returned."""
+        resp = self._request("GET", f"/api/v2/oauth/providers/{_segment(provider_id)}")
+        return resp.json()["data"]
+
+    def update_oauth_provider(
+        self,
+        provider_id: int | str,
+        *,
+        name: str | None = None,
+        authorize_url: str | None = None,
+        token_url: str | None = None,
+        userinfo_url: str | None | object = _UNSET,
+        client_id: str | None = None,
+        client_secret: str | None = None,
+        scopes: list[str] | None = None,
+        auth_params: dict[str, str] | None = None,
+    ) -> dict:
+        """Change an OAuth app and return it. Only the fields given are sent.
+        The preset and the agent cannot be changed.
+
+        ``userinfo_url`` is the one optional URL: leaving it out (the
+        default) keeps it, passing a URL sets it, and passing ``None`` sends
+        null to clear it (a preset's own value is filled in again). The
+        others are required on the server, so ``None`` just leaves them
+        alone; to clear ``scopes`` or ``auth_params`` send ``[]`` or ``{}``.
+        ``client_secret`` is write-only and rotates the stored one.
+        """
+        body: dict = {}
+        if name is not None:
+            body["name"] = name
+        if authorize_url is not None:
+            body["authorize_url"] = authorize_url
+        if token_url is not None:
+            body["token_url"] = token_url
+        if userinfo_url is not _UNSET:
+            body["userinfo_url"] = userinfo_url
+        if client_id is not None:
+            body["client_id"] = client_id
+        if client_secret is not None:
+            body["client_secret"] = client_secret
+        if scopes is not None:
+            body["scopes"] = scopes
+        if auth_params is not None:
+            body["auth_params"] = auth_params
+        resp = self._request("PATCH", f"/api/v2/oauth/providers/{_segment(provider_id)}", json=body)
+        return resp.json()["data"]
+
+    def delete_oauth_provider(self, provider_id: int | str) -> None:
+        """Delete an OAuth app."""
+        self._request("DELETE", f"/api/v2/oauth/providers/{_segment(provider_id)}")
+
+    # --- end OAuth providers ---
+
+    # --- OAuth grants ---
+    # What people signed in with an OAuth app.
+
+    def list_oauth_grants(self) -> list[dict]:
+        """The grants people made with this key's OAuth apps. The server
+        takes no filters."""
+        resp = self._request("GET", "/api/v2/oauth/grants")
+        return resp.json()["data"]
+
+    def delete_oauth_grant(self, grant_id: int | str) -> None:
+        """Revoke a grant."""
+        self._request("DELETE", f"/api/v2/oauth/grants/{_segment(grant_id)}")
+
+    # --- end OAuth grants ---
+
+    # --- Credentials ---
+    # Secrets tools use through the gateway without seeing them.
+
+    def create_credential(
+        self,
+        name: str,
+        *,
+        hosts: list[str] | None = None,
+        oauth_provider: str | None = None,
+        kind: str | None = None,
+        app_id: str | None = None,
+        secret: str | None = None,
+        agent: int | str | None = None,
+    ) -> dict:
+        """Create a credential and return it. Only the fields given are sent;
+        the server validates them.
+
+        ``name`` is lowercase letters, digits, ``-`` and ``_``. ``hosts`` are
+        the only hosts the secret is ever sent to; at least one is required
+        (a ``github_app`` defaults to ``api.github.com``, its only allowed
+        host). ``kind`` is ``"secret"`` (the default) or ``"github_app"``,
+        where ``secret`` is the app's private key and ``app_id`` its id.
+        ``oauth_provider`` names an OAuth app (see ``create_oauth_provider``)
+        to use the caller's own token instead of a stored secret; otherwise
+        ``secret`` is required.
+
+        ``secret`` is write-only: it is never returned, only ``secret_set``.
+        ``agent`` is an agent id or slug; a key over all agents may leave it
+        out, and any agent may then use the credential.
+        """
+        body: dict = {"name": name}
+        if hosts is not None:
+            body["hosts"] = hosts
+        if oauth_provider is not None:
+            body["oauth_provider"] = oauth_provider
+        if kind is not None:
+            body["kind"] = kind
+        if app_id is not None:
+            body["app_id"] = app_id
+        if secret is not None:
+            body["secret"] = secret
+        if agent is not None:
+            body["agent"] = agent
+        resp = self._request("POST", "/api/v2/credentials", json=body)
+        return resp.json()["data"]
+
+    def list_credentials(self) -> list[dict]:
+        """The credentials this key can see, without their secrets. The
+        server takes no filters."""
+        resp = self._request("GET", "/api/v2/credentials")
+        return resp.json()["data"]
+
+    def get_credential(self, credential_id: int | str) -> dict:
+        """One credential. ``secret_set`` says whether a secret is stored;
+        the secret itself is never returned."""
+        resp = self._request("GET", f"/api/v2/credentials/{_segment(credential_id)}")
+        return resp.json()["data"]
+
+    def update_credential(
+        self,
+        credential_id: int | str,
+        *,
+        hosts: list[str] | None = None,
+        app_id: str | None = None,
+        secret: str | None = None,
+    ) -> dict:
+        """Change a credential's ``hosts`` or ``app_id``, or rotate its
+        ``secret`` (write-only, never returned), and return it. Only the
+        fields given are sent. Nothing here can be cleared: the server keeps
+        the stored value when ``app_id`` is null or empty, and ``hosts``
+        must stay non-empty.
+        """
+        body: dict = {}
+        if hosts is not None:
+            body["hosts"] = hosts
+        if app_id is not None:
+            body["app_id"] = app_id
+        if secret is not None:
+            body["secret"] = secret
+        resp = self._request("PATCH", f"/api/v2/credentials/{_segment(credential_id)}", json=body)
+        return resp.json()["data"]
+
+    def delete_credential(self, credential_id: int | str) -> None:
+        """Delete a credential; every stand-in for it stops working."""
+        self._request("DELETE", f"/api/v2/credentials/{_segment(credential_id)}")
+
+    # --- end Credentials ---
+
+
 def _stream_events(
     ws_url: str,
     api_key: str,
