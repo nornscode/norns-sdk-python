@@ -1893,6 +1893,36 @@ class NornsClient:
         # Stream via WebSocket
         yield from _stream_events(self._ws_url, self.api_key, agent_id, run_id, timeout)
 
+    # --- Subagent lifecycle ---
+
+    def delete_subagent(self, subagent_id: int, *, force: bool = False) -> None:
+        """Archive a subagent. Its runs stay.
+
+        The server refuses (409, an ``httpx.HTTPStatusError``) while the
+        subagent has an active run; ``force=True`` archives it anyway.
+        """
+        params = {"force": "true"} if force else None
+        self._request("DELETE", f"/api/v2/subagents/{_segment(subagent_id)}", params=params)
+
+    def restore_subagent(self, subagent_id: int) -> dict:
+        """Bring an archived subagent back and return it.
+
+        409 if its name is taken or its agent is archived, 404 if not found.
+        """
+        resp = self._request("POST", f"/api/v2/subagents/{_segment(subagent_id)}/restore")
+        return resp.json()["data"]
+
+    def get_subagent_status(self, subagent_id: int) -> dict:
+        """The subagent's running process state, or
+        ``{"status": "stopped", "subagent_id": id}`` when it is not running."""
+        resp = self._request("GET", f"/api/v2/subagents/{_segment(subagent_id)}/status")
+        return resp.json()["data"]
+
+    def list_subagent_runs(self, subagent_id: int) -> list[RunResponse]:
+        """List one subagent's runs. The server has no filters or paging."""
+        resp = self._request("GET", f"/api/v2/subagents/{_segment(subagent_id)}/runs")
+        return [_parse_run(r) for r in resp.json()["data"]]
+
 
     # --- Agents API: /api/v2/agents ---
     # The Agent itself (not a subagent). list_agents and get_agent above read
