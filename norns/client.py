@@ -2625,7 +2625,7 @@ class NornsClient:
         resp = self._request("POST", "/api/v2/events", json=body)
         return resp.json()
 
-    def list_events(self, event: str | None = None, *, limit: int | None = None) -> list[dict]:
+    def list_events(self, event: str | None = None, limit: int | None = None) -> list[dict]:
         """The latest events, newest first: ones agents published (with the
         ``publish`` built-in), Norns's own (``goal.report``) and ones sent
         with :meth:`send_event`. Each has ``id``, ``event``, ``payload``,
