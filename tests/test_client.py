@@ -232,6 +232,71 @@ def test_send_message_wait_stops_on_waiting(client):
     assert result.waiting_for.question == "7pm or 8pm?"
 
 
+_RUN_JSON = {"id": 50, "status": "cancelled", "output": None, "subagent_id": 1, "inserted_at": "2026-01-01T00:00:00Z"}
+
+
+@respx.mock
+def test_retry_run(client):
+    route = respx.post(f"{BASE_URL}/api/v2/runs/45/retry").mock(
+        return_value=httpx.Response(202, json={"status": "accepted", "run_id": 99})
+    )
+    assert client.retry_run(45) == 99
+    assert route.calls[0].request.content == b""
+
+
+@respx.mock
+def test_retry_run_conflict_raises(client):
+    respx.post(f"{BASE_URL}/api/v2/runs/45/retry").mock(return_value=httpx.Response(409, json={}))
+    with pytest.raises(httpx.HTTPStatusError):
+        client.retry_run(45)
+
+
+@respx.mock
+def test_cancel_run(client):
+    route = respx.post(f"{BASE_URL}/api/v2/runs/50/cancel").mock(
+        return_value=httpx.Response(200, json={"status": "cancelled", "run_id": 50, "data": _RUN_JSON})
+    )
+    run = client.cancel_run(50)
+    assert run.run_id == 50
+    assert run.status == "cancelled"
+    assert route.calls[0].request.content == b""
+
+
+@respx.mock
+def test_run_summary(client):
+    route = respx.get(f"{BASE_URL}/api/v2/runs/45/summary").mock(
+        return_value=httpx.Response(200, json={"data": {"steps": 3, "tools": ["echo"]}})
+    )
+    assert client.run_summary(45) == {"steps": 3, "tools": ["echo"]}
+    assert route.called
+
+
+@respx.mock
+def test_fork_run(client):
+    route = respx.post(f"{BASE_URL}/api/v2/runs/45/fork").mock(
+        return_value=httpx.Response(201, json={
+            "status": "accepted", "run_id": 50, "subagent_id": 7, "data": {**_RUN_JSON, "status": "pending", "subagent_id": 7},
+        })
+    )
+    fork = client.fork_run(45, 2, message="again", system_prompt="Be brief", model="claude-x")
+    assert json.loads(route.calls[0].request.content) == {
+        "step": 2, "message": "again", "system_prompt": "Be brief", "model": "claude-x",
+    }
+    assert fork.run_id == 50
+    assert fork.agent_id == 7
+    assert fork.run.run_id == 50
+    assert fork.run.status == "pending"
+
+
+@respx.mock
+def test_fork_run_omits_unset_options(client):
+    route = respx.post(f"{BASE_URL}/api/v2/runs/45/fork").mock(
+        return_value=httpx.Response(201, json={"status": "accepted", "run_id": 50, "subagent_id": 1, "data": _RUN_JSON})
+    )
+    client.fork_run(45, 0)
+    assert json.loads(route.calls[0].request.content) == {"step": 0}
+
+
 @respx.mock
 def test_reply(client):
     route = respx.post(f"{BASE_URL}/api/v2/runs/45/reply").mock(
@@ -382,6 +447,114 @@ def test_delete_conversation(client):
         return_value=httpx.Response(204)
     )
     client.delete_conversation(1, "slack:U01")
+    assert route.called
+
+
+# --- Agents API ---
+
+AGENT = {"id": 3, "name": "Pls", "slug": "pls"}
+
+
+@respx.mock
+def test_list_agent_records(client):
+    route = respx.get(f"{BASE_URL}/api/v2/agents").mock(
+        return_value=httpx.Response(200, json={"data": [AGENT]})
+    )
+    assert client.list_agent_records() == [AGENT]
+    assert route.calls.last.request.url.query == b""
+
+
+@respx.mock
+def test_list_agent_records_archived(client):
+    route = respx.get(f"{BASE_URL}/api/v2/agents", params={"archived": "true"}).mock(
+        return_value=httpx.Response(200, json={"data": [AGENT]})
+    )
+    assert client.list_agent_records(archived=True) == [AGENT]
+    assert route.called
+
+
+@respx.mock
+def test_create_agent_sends_only_what_is_given(client):
+    route = respx.post(f"{BASE_URL}/api/v2/agents").mock(
+        return_value=httpx.Response(201, json={"data": AGENT})
+    )
+    assert client.create_agent(name="Pls", workers="shared") == AGENT
+    assert json.loads(route.calls.last.request.content) == {"name": "Pls", "workers": "shared"}
+
+
+@respx.mock
+def test_create_agent_all_fields(client):
+    route = respx.post(f"{BASE_URL}/api/v2/agents").mock(
+        return_value=httpx.Response(201, json={"data": AGENT})
+    )
+    client.create_agent(name="Pls", slug="pls", workers="own", definition_owner="sdk")
+    assert json.loads(route.calls.last.request.content) == {
+        "name": "Pls", "slug": "pls", "workers": "own", "definition_owner": "sdk",
+    }
+
+
+@respx.mock
+def test_get_agent_record(client):
+    agent = {**AGENT, "subagents": [{"id": 9}]}
+    route = respx.get(f"{BASE_URL}/api/v2/agents/pls").mock(
+        return_value=httpx.Response(200, json={"data": agent})
+    )
+    assert client.get_agent_record("pls") == agent
+    assert route.called
+
+
+@respx.mock
+def test_delete_agent(client):
+    route = respx.delete(f"{BASE_URL}/api/v2/agents/pls").mock(return_value=httpx.Response(204))
+    assert client.delete_agent("pls") is None
+    assert route.calls.last.request.url.query == b""
+
+
+@respx.mock
+def test_delete_agent_force(client):
+    route = respx.delete(f"{BASE_URL}/api/v2/agents/3", params={"force": "true"}).mock(
+        return_value=httpx.Response(204)
+    )
+    client.delete_agent(3, force=True)
+    assert route.called
+
+
+@respx.mock
+def test_delete_agent_conflict_raises(client):
+    respx.delete(f"{BASE_URL}/api/v2/agents/pls").mock(
+        return_value=httpx.Response(409, json={"error": "a subagent has an active run"})
+    )
+    with pytest.raises(httpx.HTTPStatusError):
+        client.delete_agent("pls")
+
+
+@respx.mock
+def test_restore_agent(client):
+    restored = {**AGENT, "restored": ["a"], "skipped": []}
+    route = respx.post(f"{BASE_URL}/api/v2/agents/pls/restore").mock(
+        return_value=httpx.Response(200, json={"data": restored})
+    )
+    assert client.restore_agent("pls") == restored
+    assert route.called
+
+
+@respx.mock
+def test_get_agent_definition(client):
+    version = {"number": 2, "diff": {}, "summary": "no change", "inserted_at": "t", "definition": {"subagents": []}}
+    route = respx.get(f"{BASE_URL}/api/v2/agents/pls/definition").mock(
+        return_value=httpx.Response(200, json={"data": version})
+    )
+    assert client.get_agent_definition("pls") == version
+    assert route.called
+
+
+@respx.mock
+def test_list_agent_versions(client):
+    versions = [{"number": 2, "diff": {}, "summary": "s", "inserted_at": "t"}]
+    route = respx.get(f"{BASE_URL}/api/v2/agents/pls/versions").mock(
+        return_value=httpx.Response(200, json={"data": versions})
+    )
+    assert client.list_agent_versions("pls") == versions
     assert route.called
 
 
@@ -543,6 +716,15 @@ def test_a_conversation_key_cannot_escape_its_path_segment(respx_mock, client, k
     lambda c: c.restore_subagent(".."),
     lambda c: c.get_subagent_status(".."),
     lambda c: c.list_subagent_runs(".."),
+    lambda c: c.get_agent_record(".."),
+    lambda c: c.delete_agent(".."),
+    lambda c: c.restore_agent(".."),
+    lambda c: c.get_agent_definition(".."),
+    lambda c: c.list_agent_versions(".."),
+    lambda c: c.retry_run(".."),
+    lambda c: c.cancel_run(".."),
+    lambda c: c.run_summary(".."),
+    lambda c: c.fork_run("..", 1),
 ])
 @respx.mock(assert_all_called=False)
 def test_ids_in_paths_cannot_escape_their_segment(respx_mock, client, call):

@@ -55,6 +55,17 @@ class RunResponse:
 
 
 @dataclass
+class ForkResult:
+    """A forked run (see NornsClient.fork_run)."""
+
+    run_id: int
+    # The subagent the fork runs under: the original's, or a new variant when
+    # fork_run() overrode the system prompt or model.
+    agent_id: int
+    run: RunResponse
+
+
+@dataclass
 class EventResponse:
     id: int
     sequence: int
