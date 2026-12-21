@@ -755,6 +755,10 @@ def test_a_conversation_key_cannot_escape_its_path_segment(respx_mock, client, k
     lambda c: c.delete_session(".."),
     lambda c: c.restore_session(".."),
     lambda c: c.delete_key(".."),
+    lambda c: c.get_serverless_worker(".."),
+    lambda c: c.update_serverless_worker("..", enabled=False),
+    lambda c: c.delete_serverless_worker(".."),
+    lambda c: c.wake_serverless_worker(".."),
 ])
 @respx.mock(assert_all_called=False)
 def test_ids_in_paths_cannot_escape_their_segment(respx_mock, client, call):
@@ -1577,3 +1581,88 @@ def test_list_workers(client):
         return_value=httpx.Response(200, json={"data": [{"worker_id": "w1"}]}))
     assert client.list_workers() == [{"worker_id": "w1"}]
     assert route.calls.last.request.method == "GET"
+
+
+@respx.mock
+def test_create_serverless_worker_sends_only_given_fields(client):
+    route = respx.post(f"{BASE_URL}/api/v2/serverless_workers").mock(
+        return_value=httpx.Response(201, json={"data": {"id": 3, "secret": "s3"}}))
+    assert client.create_serverless_worker("w1", "https://w.example/wake") == {"id": 3, "secret": "s3"}
+    assert route.calls.last.request.method == "POST"
+    assert json.loads(route.calls.last.request.content) == {
+        "worker_id": "w1", "wake_url": "https://w.example/wake"}
+
+    tools = [{"name": "t", "description": "d", "input_schema": {"type": "object"}, "pack": "p"}]
+    client.create_serverless_worker(
+        "w1", "https://w.example/wake", tools=tools, capabilities=["llm", "tools"],
+        enabled=False, agents="all")
+    body = json.loads(route.calls.last.request.content)
+    assert body == {
+        "worker_id": "w1", "wake_url": "https://w.example/wake", "tools": tools,
+        "capabilities": ["llm", "tools"], "enabled": False, "agents": "all"}
+    assert "secret" not in body
+
+
+@respx.mock
+def test_create_serverless_worker_raises_on_422(client):
+    respx.post(f"{BASE_URL}/api/v2/serverless_workers").mock(
+        return_value=httpx.Response(422, json={"error": {"worker_id": ["has already been taken"]}}))
+    with pytest.raises(httpx.HTTPStatusError):
+        client.create_serverless_worker("w1", "https://w.example/wake")
+
+
+@respx.mock
+def test_list_serverless_workers(client):
+    route = respx.get(f"{BASE_URL}/api/v2/serverless_workers").mock(
+        return_value=httpx.Response(200, json={"data": [{"id": 3, "awake": False}]}))
+    assert client.list_serverless_workers() == [{"id": 3, "awake": False}]
+    assert route.calls.last.request.method == "GET"
+
+
+@respx.mock
+def test_get_serverless_worker(client):
+    route = respx.get(f"{BASE_URL}/api/v2/serverless_workers/3").mock(
+        return_value=httpx.Response(200, json={"data": {"id": 3}}))
+    assert client.get_serverless_worker(3) == {"id": 3}
+    assert route.calls.last.request.method == "GET"
+
+
+@respx.mock
+def test_get_serverless_worker_raises_on_404(client):
+    respx.get(f"{BASE_URL}/api/v2/serverless_workers/9").mock(
+        return_value=httpx.Response(404, json={"error": "not found"}))
+    with pytest.raises(httpx.HTTPStatusError):
+        client.get_serverless_worker(9)
+
+
+@respx.mock
+def test_update_serverless_worker_sends_only_given_fields(client):
+    route = respx.patch(f"{BASE_URL}/api/v2/serverless_workers/3").mock(
+        return_value=httpx.Response(200, json={"data": {"id": 3, "enabled": False}}))
+    assert client.update_serverless_worker(3, enabled=False) == {"id": 3, "enabled": False}
+    assert route.calls.last.request.method == "PATCH"
+    assert json.loads(route.calls.last.request.content) == {"enabled": False}
+
+    client.update_serverless_worker(
+        3, worker_id="w2", wake_url="https://w.example/2", tools=[], capabilities=["tools"],
+        agents=["triage"])
+    assert json.loads(route.calls.last.request.content) == {
+        "worker_id": "w2", "wake_url": "https://w.example/2", "tools": [],
+        "capabilities": ["tools"], "agents": ["triage"]}
+
+
+@respx.mock
+def test_delete_serverless_worker_accepts_204(client):
+    route = respx.delete(f"{BASE_URL}/api/v2/serverless_workers/3").mock(
+        return_value=httpx.Response(204))
+    assert client.delete_serverless_worker(3) is None
+    assert route.calls.last.request.method == "DELETE"
+
+
+@respx.mock
+def test_wake_serverless_worker_returns_data_on_202(client):
+    route = respx.post(f"{BASE_URL}/api/v2/serverless_workers/3/wake").mock(
+        return_value=httpx.Response(202, json={"data": {"worker_id": "w1", "status": "waking"}}))
+    assert client.wake_serverless_worker(3) == {"worker_id": "w1", "status": "waking"}
+    assert route.calls.last.request.method == "POST"
+    assert route.calls.last.request.content == b""
