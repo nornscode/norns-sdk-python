@@ -743,6 +743,13 @@ def test_a_conversation_key_cannot_escape_its_path_segment(respx_mock, client, k
     lambda c: c.get_credential(".."),
     lambda c: c.update_credential("..", hosts=["a.com"]),
     lambda c: c.delete_credential(".."),
+    lambda c: c.get_trigger(".."),
+    lambda c: c.update_trigger("..", enabled=False),
+    lambda c: c.delete_trigger(".."),
+    lambda c: c.fire_trigger(".."),
+    lambda c: c.get_hook(".."),
+    lambda c: c.update_hook("..", enabled=False),
+    lambda c: c.delete_hook(".."),
 ])
 @respx.mock(assert_all_called=False)
 def test_ids_in_paths_cannot_escape_their_segment(respx_mock, client, call):
@@ -1249,4 +1256,217 @@ def test_update_credential_sends_only_given_fields(client):
 def test_delete_credential_accepts_204(client):
     route = respx.delete(f"{BASE_URL}/api/v2/credentials/3").mock(return_value=httpx.Response(204))
     assert client.delete_credential(3) is None
+    assert route.called
+
+
+# --- Triggers ---
+
+
+@respx.mock
+def test_create_trigger_sends_only_given_fields(client):
+    route = respx.post(f"{BASE_URL}/api/v2/triggers").mock(
+        return_value=httpx.Response(201, json={"data": {"id": 4}}))
+    assert client.create_trigger(7, "nightly", "run the report", cron="@daily") == {"id": 4}
+    assert route.calls.last.request.method == "POST"
+    assert json.loads(route.calls.last.request.content) == {
+        "subagent_id": 7, "name": "nightly", "message": "run the report", "cron": "@daily"}
+
+    client.create_trigger(
+        7, "on-push", "handle it", kind="event", timezone="Europe/Oslo", event="push.main",
+        event_filter={"repo": "norns", "draft": False, "n": None}, conversation_key="k",
+        enabled=False, fire_at="2030-01-01T00:00:00Z",
+        post_to={"connection": "slack", "chat": "C1"})
+    assert json.loads(route.calls.last.request.content) == {
+        "subagent_id": 7, "name": "on-push", "message": "handle it", "kind": "event",
+        "timezone": "Europe/Oslo", "event": "push.main",
+        "event_filter": {"repo": "norns", "draft": False, "n": None}, "conversation_key": "k",
+        "enabled": False, "fire_at": "2030-01-01T00:00:00Z",
+        "post_to": {"connection": "slack", "chat": "C1"}}
+
+
+@respx.mock
+def test_create_trigger_raises_on_422(client):
+    respx.post(f"{BASE_URL}/api/v2/triggers").mock(
+        return_value=httpx.Response(422, json={"error": {"cron": ["can't be blank"]}}))
+    with pytest.raises(httpx.HTTPStatusError):
+        client.create_trigger(7, "nightly", "go")
+
+
+@respx.mock
+def test_list_triggers(client):
+    route = respx.get(f"{BASE_URL}/api/v2/triggers").mock(
+        return_value=httpx.Response(200, json={"data": [{"id": 4}]}))
+    assert client.list_triggers() == [{"id": 4}]
+    assert route.calls.last.request.url.query == b""
+    client.list_triggers(subagent_id=7)
+    assert route.calls.last.request.url.params["subagent_id"] == "7"
+
+
+@respx.mock
+def test_get_trigger(client):
+    route = respx.get(f"{BASE_URL}/api/v2/triggers/4").mock(
+        return_value=httpx.Response(200, json={"data": {"id": 4}}))
+    assert client.get_trigger(4) == {"id": 4}
+    assert route.calls.last.request.method == "GET"
+
+
+@respx.mock
+def test_update_trigger_sends_only_given_fields(client):
+    route = respx.patch(f"{BASE_URL}/api/v2/triggers/4").mock(
+        return_value=httpx.Response(200, json={"data": {"id": 4, "enabled": False}}))
+    assert client.update_trigger(4, enabled=False) == {"id": 4, "enabled": False}
+    assert route.calls.last.request.method == "PATCH"
+    assert json.loads(route.calls.last.request.content) == {"enabled": False}
+    client.update_trigger(4)
+    assert json.loads(route.calls.last.request.content) == {}
+    client.update_trigger(
+        4, name="n", kind="schedule", cron="0 9 * * 1", timezone="Etc/UTC", event="e.x",
+        event_filter={"a": 1}, message="m", conversation_key="k", fire_at="2030-01-01T00:00:00Z",
+        post_to={"connection": 1, "chat": "C1"})
+    assert json.loads(route.calls.last.request.content) == {
+        "name": "n", "kind": "schedule", "cron": "0 9 * * 1", "timezone": "Etc/UTC",
+        "event": "e.x", "event_filter": {"a": 1}, "message": "m", "conversation_key": "k",
+        "fire_at": "2030-01-01T00:00:00Z", "post_to": {"connection": 1, "chat": "C1"}}
+
+
+@respx.mock
+def test_update_trigger_sends_null_for_none_on_clearable_fields(client):
+    route = respx.patch(f"{BASE_URL}/api/v2/triggers/4").mock(
+        return_value=httpx.Response(200, json={"data": {"id": 4}}))
+    client.update_trigger(4, post_to=None)
+    assert json.loads(route.calls.last.request.content) == {"post_to": None}
+    client.update_trigger(4, cron=None, event=None, conversation_key=None, fire_at=None)
+    assert json.loads(route.calls.last.request.content) == {
+        "cron": None, "event": None, "conversation_key": None, "fire_at": None}
+
+
+@respx.mock
+def test_delete_trigger_accepts_204(client):
+    route = respx.delete(f"{BASE_URL}/api/v2/triggers/4").mock(return_value=httpx.Response(204))
+    assert client.delete_trigger(4) is None
+    assert route.called
+
+
+@respx.mock
+def test_fire_trigger_returns_the_whole_body(client):
+    route = respx.post(f"{BASE_URL}/api/v2/triggers/4/fire").mock(
+        return_value=httpx.Response(202, json={"status": "accepted", "run_id": 99}))
+    assert client.fire_trigger(4) == {"status": "accepted", "run_id": 99}
+    assert route.calls.last.request.method == "POST"
+    assert route.calls.last.request.content == b""
+
+
+@respx.mock
+def test_fire_trigger_raises_when_the_agent_is_busy(client):
+    respx.post(f"{BASE_URL}/api/v2/triggers/4/fire").mock(
+        return_value=httpx.Response(409, json={"error": "agent is busy"}))
+    with pytest.raises(httpx.HTTPStatusError) as exc:
+        client.fire_trigger(4)
+    assert exc.value.response.status_code == 409
+
+
+# --- Events ---
+
+
+@respx.mock
+def test_send_event_returns_the_whole_body(client):
+    result = {"status": "accepted", "event": "push.main", "fired": [{"trigger_id": 4, "run_id": 9}],
+              "skipped": []}
+    route = respx.post(f"{BASE_URL}/api/v2/events").mock(
+        return_value=httpx.Response(202, json=result))
+    assert client.send_event("push.main") == result
+    assert route.calls.last.request.method == "POST"
+    assert json.loads(route.calls.last.request.content) == {"event": "push.main"}
+    client.send_event("push.main", {"repo": "norns"})
+    assert json.loads(route.calls.last.request.content) == {
+        "event": "push.main", "payload": {"repo": "norns"}}
+
+
+@respx.mock
+def test_send_event_raises_on_422(client):
+    respx.post(f"{BASE_URL}/api/v2/events").mock(
+        return_value=httpx.Response(422, json={"error": {"event": ["is required"]}}))
+    with pytest.raises(httpx.HTTPStatusError):
+        client.send_event("Bad Name")
+
+
+# --- Hooks ---
+
+
+@respx.mock
+def test_create_hook_sends_only_given_fields(client):
+    hook = {"id": 2, "token": "tok", "path": "/hooks/tok"}
+    route = respx.post(f"{BASE_URL}/api/v2/hooks").mock(
+        return_value=httpx.Response(201, json={"data": hook}))
+    assert client.create_hook(7, "github") == hook
+    assert route.calls.last.request.method == "POST"
+    body = json.loads(route.calls.last.request.content)
+    assert body == {"subagent_id": 7, "name": "github"}
+    assert "token" not in body
+
+    client.create_hook(
+        7, "github", message_path="$.head_commit.message", conversation_key_path="$.repository.id",
+        signature_type="github", signing_secret="s3cret", enabled=False)
+    assert json.loads(route.calls.last.request.content) == {
+        "subagent_id": 7, "name": "github", "message_path": "$.head_commit.message",
+        "conversation_key_path": "$.repository.id", "signature_type": "github",
+        "signing_secret": "s3cret", "enabled": False}
+
+
+@respx.mock
+def test_create_hook_raises_on_422(client):
+    respx.post(f"{BASE_URL}/api/v2/hooks").mock(
+        return_value=httpx.Response(422, json={"error": {"signing_secret": ["can't be blank"]}}))
+    with pytest.raises(httpx.HTTPStatusError):
+        client.create_hook(7, "github", signature_type="github")
+
+
+@respx.mock
+def test_list_hooks(client):
+    route = respx.get(f"{BASE_URL}/api/v2/hooks").mock(
+        return_value=httpx.Response(200, json={"data": [{"id": 2}]}))
+    assert client.list_hooks() == [{"id": 2}]
+    assert route.calls.last.request.url.query == b""
+
+
+@respx.mock
+def test_get_hook(client):
+    route = respx.get(f"{BASE_URL}/api/v2/hooks/2").mock(
+        return_value=httpx.Response(200, json={"data": {"id": 2}}))
+    assert client.get_hook(2) == {"id": 2}
+    assert route.calls.last.request.method == "GET"
+
+
+@respx.mock
+def test_update_hook_sends_only_given_fields(client):
+    route = respx.patch(f"{BASE_URL}/api/v2/hooks/2").mock(
+        return_value=httpx.Response(200, json={"data": {"id": 2}}))
+    assert client.update_hook(2, enabled=False) == {"id": 2}
+    assert route.calls.last.request.method == "PATCH"
+    assert json.loads(route.calls.last.request.content) == {"enabled": False}
+    client.update_hook(2)
+    assert json.loads(route.calls.last.request.content) == {}
+    client.update_hook(
+        2, name="n", message_path="$.m", conversation_key_path="$.c", signature_type="stripe",
+        signing_secret="rotated")
+    body = json.loads(route.calls.last.request.content)
+    assert body == {"name": "n", "message_path": "$.m", "conversation_key_path": "$.c",
+                    "signature_type": "stripe", "signing_secret": "rotated"}
+    assert "token" not in body and "subagent_id" not in body
+
+
+@respx.mock
+def test_update_hook_sends_null_for_none_on_clearable_fields(client):
+    route = respx.patch(f"{BASE_URL}/api/v2/hooks/2").mock(
+        return_value=httpx.Response(200, json={"data": {"id": 2}}))
+    client.update_hook(2, message_path=None)
+    assert json.loads(route.calls.last.request.content) == {"message_path": None}
+    client.update_hook(2, conversation_key_path=None)
+    assert json.loads(route.calls.last.request.content) == {"conversation_key_path": None}
+
+
+@respx.mock
+def test_delete_hook_accepts_204(client):
+    route = respx.delete(f"{BASE_URL}/api/v2/hooks/2").mock(return_value=httpx.Response(204))
+    assert client.delete_hook(2) is None
     assert route.called

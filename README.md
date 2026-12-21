@@ -214,6 +214,35 @@ client.update_credential(cred["id"], hosts=["api.stripe.com"], secret="rotated")
 client.delete_credential(cred["id"])
 ```
 
+## Triggers, events and hooks
+
+```python
+trig = client.create_trigger(
+    7, "nightly", "Run the report", cron="@daily", timezone="Europe/Oslo",
+    post_to={"connection": "slack", "chat": "C1"},
+)                                          # kind: "schedule" (default), "event" or "once"; the rest is optional
+client.create_trigger(7, "on-push", "Handle it", kind="event", event="push.main", event_filter={"repo": "norns"})
+client.create_trigger(7, "launch", "Announce it", kind="once", fire_at="2030-01-01T09:00:00Z")
+client.list_triggers(subagent_id=7)        # the filter is optional
+client.get_trigger(trig["id"])
+client.update_trigger(trig["id"], enabled=False)      # name, kind, cron, timezone, event, event_filter, message, ...
+client.update_trigger(trig["id"], post_to=None)       # null clears it; leaving it out keeps it
+client.fire_trigger(trig["id"])            # {"status": "accepted", "run_id": 42}; 409 (raises) if the agent is busy
+client.delete_trigger(trig["id"])
+
+client.send_event("push.main", {"repo": "norns"})     # payload is optional
+# {"status": "accepted", "event": "push.main", "fired": [...], "skipped": [...]}
+
+hook = client.create_hook(
+    7, "github", message_path="$.head_commit.message", signature_type="github", signing_secret="s3cret",
+)                                          # signing_secret is write-only; the server makes hook["token"] and hook["path"]
+client.list_hooks()
+client.get_hook(hook["id"])
+client.update_hook(hook["id"], signing_secret="rotated")   # name, message_path, conversation_key_path, signature_type, ...
+client.update_hook(hook["id"], message_path=None)          # null clears it; leaving it out keeps it
+client.delete_hook(hook["id"])
+```
+
 ## Goals
 
 A goal is what one subagent works toward over many runs: a target, checks
