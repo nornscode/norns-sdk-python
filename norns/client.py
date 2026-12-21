@@ -2110,6 +2110,139 @@ class NornsClient:
 
     # --- end Run webhooks ---
 
+    # --- Connectors ---
+
+    def list_connectors(self) -> list[dict]:
+        """The connector kinds a connection can be made from."""
+        resp = self._request("GET", "/api/v2/connectors")
+        return resp.json()["data"]
+
+    # --- end Connectors ---
+
+    # --- Connections ---
+
+    def create_connection(
+        self,
+        name: str,
+        connector: str,
+        *,
+        config: dict | None = None,
+        enabled: bool | None = None,
+        hosted: bool | None = None,
+        secrets: dict[str, str] | None = None,
+        agent: int | str | None = None,
+    ) -> dict:
+        """Create a connection and return it. Only the fields given are sent;
+        the server validates them.
+
+        ``secrets`` maps lowercase names to strings and is write-only: it is
+        never returned. ``agent`` is an agent id or slug; a key over all
+        agents may leave it out, and any agent may then use the connection.
+        """
+        body: dict = {"name": name, "connector": connector}
+        if config is not None:
+            body["config"] = config
+        if enabled is not None:
+            body["enabled"] = enabled
+        if hosted is not None:
+            body["hosted"] = hosted
+        if secrets is not None:
+            body["secrets"] = secrets
+        if agent is not None:
+            body["agent"] = agent
+        resp = self._request("POST", "/api/v2/connections", json=body)
+        return resp.json()["data"]
+
+    def list_connections(self) -> list[dict]:
+        """The connections this key can see. The server takes no filters."""
+        resp = self._request("GET", "/api/v2/connections")
+        return resp.json()["data"]
+
+    def get_connection(self, connection_id: int | str) -> dict:
+        """One connection, with its ``bindings``."""
+        resp = self._request("GET", f"/api/v2/connections/{_segment(connection_id)}")
+        return resp.json()["data"]
+
+    def update_connection(
+        self,
+        connection_id: int | str,
+        *,
+        name: str | None = None,
+        config: dict | None = None,
+        enabled: bool | None = None,
+        hosted: bool | None = None,
+        secrets: dict[str, str] | None = None,
+        agent: int | str | None | object = _UNSET,
+    ) -> dict:
+        """Change a connection and return it. Only the fields given are sent,
+        so ``enabled=False`` disables it.
+
+        ``agent`` decides who may use the connection, so leaving it out
+        (the default) is different from passing a value: the server changes
+        the agent whenever the key is present. Pass an agent id or slug to
+        restrict the connection to that agent; pass ``""`` or ``None`` to open
+        it to any agent (allowed only for a key over all agents).
+        """
+        body: dict = {}
+        if name is not None:
+            body["name"] = name
+        if config is not None:
+            body["config"] = config
+        if enabled is not None:
+            body["enabled"] = enabled
+        if hosted is not None:
+            body["hosted"] = hosted
+        if secrets is not None:
+            body["secrets"] = secrets
+        if agent is not _UNSET:
+            body["agent"] = agent
+        resp = self._request("PATCH", f"/api/v2/connections/{_segment(connection_id)}", json=body)
+        return resp.json()["data"]
+
+    def delete_connection(self, connection_id: int | str) -> None:
+        """Delete a connection."""
+        self._request("DELETE", f"/api/v2/connections/{_segment(connection_id)}")
+
+    def list_connection_messages(self, connection_id: int | str, limit: int | None = None) -> list[dict]:
+        """Recent messages through a connection. ``limit`` is sent only when
+        given; the server defaults to 50 and clamps it to 1..200."""
+        params = {"limit": limit} if limit is not None else None
+        resp = self._request("GET", f"/api/v2/connections/{_segment(connection_id)}/messages", params=params)
+        return resp.json()["data"]
+
+    def create_connection_route(
+        self,
+        connection_id: int | str,
+        subagent: str,
+        agent: int | str | None = None,
+        match: dict | None = None,
+        conversation: str | None = None,
+    ) -> dict:
+        """Route a connection's messages to a subagent and return the route.
+
+        ``subagent`` is the subagent's name; ``agent`` is its agent's id or
+        slug; ``match`` and ``conversation`` are sent only when given. Raises
+        ``httpx.HTTPStatusError`` on 404 (no such connection) and 422 (the
+        server's validation errors are in the response body).
+        """
+        body: dict = {"subagent": subagent}
+        if agent is not None:
+            body["agent"] = agent
+        if match is not None:
+            body["match"] = match
+        if conversation is not None:
+            body["conversation"] = conversation
+        resp = self._request("POST", f"/api/v2/connections/{_segment(connection_id)}/routes", json=body)
+        return resp.json()["data"]
+
+    def delete_connection_route(self, connection_id: int | str, route_id: int | str) -> None:
+        """Delete a route from a connection."""
+        self._request(
+            "DELETE", f"/api/v2/connections/{_segment(connection_id)}/routes/{_segment(route_id)}"
+        )
+
+    # --- end Connections ---
+
 
 def _stream_events(
     ws_url: str,
