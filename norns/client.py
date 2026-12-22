@@ -2978,6 +2978,121 @@ class NornsClient:
 
     # --- end Serverless workers ---
 
+    # --- Run groups ---
+    # A run group is a set of runs under one Agent that are listed, capped and
+    # cancelled together. A run joins a group when the message that starts it
+    # names the group; its child runs join too. ``agent`` is the Agent record
+    # (id or name, as in the Agents API), not a subagent. An unknown group, or
+    # one of another agent, is a 404 (an ``httpx.HTTPStatusError``).
+
+    def list_run_groups(self, agent: int | str, status: str | None = None) -> list[dict]:
+        """The Agent's run groups. ``status`` (``"open"``, ``"closed"``,
+        ``"over_budget"`` or ``"cancelled"``) is sent only when given; the
+        server ignores any other value and lists every group. Each group has
+        ``id``, ``agent_id``, ``name``, ``status``, ``budget_usd`` (a decimal
+        string or null), ``metadata``, ``created_by``, ``closed_at`` and
+        ``inserted_at``. 404 if the agent is unknown or out of scope."""
+        params = {"status": status} if status is not None else None
+        resp = self._request("GET", f"/api/v2/agents/{_segment(agent)}/groups", params=params)
+        return resp.json()["data"]
+
+    def create_run_group(
+        self,
+        agent: int | str,
+        name: str | None = None,
+        budget_usd: float | str | None = None,
+        metadata: dict | None = None,
+    ) -> dict:
+        """Create a run group and return it, with the detail fields of
+        ``get_run_group``. Only the fields given are sent. ``name`` is at most
+        200 characters; ``budget_usd`` must be greater than zero (the group
+        stops taking runs once its spend passes it); ``metadata`` is a free
+        form dict. A bad value is a 422 (an ``httpx.HTTPStatusError``); a
+        404 if the agent is unknown or out of scope."""
+        body: dict = {}
+        if name is not None:
+            body["name"] = name
+        if budget_usd is not None:
+            body["budget_usd"] = budget_usd
+        if metadata is not None:
+            body["metadata"] = metadata
+        resp = self._request("POST", f"/api/v2/agents/{_segment(agent)}/groups", json=body)
+        return resp.json()["data"]
+
+    def get_run_group(self, agent: int | str, group_id: int | str) -> dict:
+        """One run group, with its spend and runs by status: the fields of
+        ``list_run_groups`` plus ``runs`` (a count per run status),
+        ``spent_usd`` (a decimal string) and ``unpriced`` (runs with no known
+        cost). 404 if the agent or group is unknown."""
+        resp = self._request("GET", f"/api/v2/agents/{_segment(agent)}/groups/{_segment(group_id)}")
+        return resp.json()["data"]
+
+    def update_run_group(
+        self,
+        agent: int | str,
+        group_id: int | str,
+        *,
+        name: str | None | object = _UNSET,
+        budget_usd: float | str | None | object = _UNSET,
+        metadata: dict | None | object = _UNSET,
+    ) -> dict:
+        """Change a run group and return it, with the detail fields of
+        ``get_run_group``. Only the fields given are sent, so leaving one out
+        (the default) keeps it, while passing ``None`` sends null: ``name=None``
+        clears the name and ``budget_usd=None`` removes the cap. Raising the
+        budget above the spend reopens a group that was ``over_budget``. A bad
+        value (``budget_usd`` not above zero, a name over 200 characters) is a
+        422 (an ``httpx.HTTPStatusError``); 404 if the agent or group is
+        unknown."""
+        body: dict = {}
+        if name is not _UNSET:
+            body["name"] = name
+        if budget_usd is not _UNSET:
+            body["budget_usd"] = budget_usd
+        if metadata is not _UNSET:
+            body["metadata"] = metadata
+        resp = self._request("PATCH", f"/api/v2/agents/{_segment(agent)}/groups/{_segment(group_id)}", json=body)
+        return resp.json()["data"]
+
+    def list_run_group_runs(
+        self,
+        agent: int | str,
+        group_id: int | str,
+        status: str | None = None,
+        limit: int | None = None,
+    ) -> list[dict]:
+        """The runs in a group, as run dicts. Each parameter is sent only when
+        given. ``status`` filters by run status. ``limit`` defaults to 100 on
+        the server and is capped at 500; a value that is not a positive
+        integer falls back to the default. 404 if the agent or group is
+        unknown."""
+        params: dict = {}
+        if status is not None:
+            params["status"] = status
+        if limit is not None:
+            params["limit"] = limit
+        resp = self._request(
+            "GET", f"/api/v2/agents/{_segment(agent)}/groups/{_segment(group_id)}/runs", params=params or None)
+        return resp.json()["data"]
+
+    def close_run_group(self, agent: int | str, group_id: int | str) -> dict:
+        """Close a group and return it, with the detail fields of
+        ``get_run_group``: it takes no new runs, and runs under way finish.
+        Only an open group changes; closing any other is not an error and
+        returns it as it is. 404 if the agent or group is unknown."""
+        resp = self._request("POST", f"/api/v2/agents/{_segment(agent)}/groups/{_segment(group_id)}/close")
+        return resp.json()["data"]
+
+    def cancel_run_group(self, agent: int | str, group_id: int | str) -> dict:
+        """Cancel a group and return it, with the detail fields of
+        ``get_run_group``: it takes no new runs, and the runs under way are
+        cancelled. Cancelling a group already cancelled is not an error. 404
+        if the agent or group is unknown."""
+        resp = self._request("POST", f"/api/v2/agents/{_segment(agent)}/groups/{_segment(group_id)}/cancel")
+        return resp.json()["data"]
+
+    # --- end Run groups ---
+
 
 def _stream_events(
     ws_url: str,

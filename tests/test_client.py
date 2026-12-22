@@ -759,6 +759,14 @@ def test_a_conversation_key_cannot_escape_its_path_segment(respx_mock, client, k
     lambda c: c.update_serverless_worker("..", enabled=False),
     lambda c: c.delete_serverless_worker(".."),
     lambda c: c.wake_serverless_worker(".."),
+    lambda c: c.list_run_groups(".."),
+    lambda c: c.create_run_group(".."),
+    lambda c: c.get_run_group("..", 3),
+    lambda c: c.get_run_group(3, ".."),
+    lambda c: c.update_run_group("..", 3, name="x"),
+    lambda c: c.list_run_group_runs("..", 3),
+    lambda c: c.close_run_group(3, ".."),
+    lambda c: c.cancel_run_group("..", 3),
 ])
 @respx.mock(assert_all_called=False)
 def test_ids_in_paths_cannot_escape_their_segment(respx_mock, client, call):
@@ -1684,5 +1692,107 @@ def test_wake_serverless_worker_returns_data_on_202(client):
     route = respx.post(f"{BASE_URL}/api/v2/serverless_workers/3/wake").mock(
         return_value=httpx.Response(202, json={"data": {"worker_id": "w1", "status": "waking"}}))
     assert client.wake_serverless_worker(3) == {"worker_id": "w1", "status": "waking"}
+    assert route.calls.last.request.method == "POST"
+    assert route.calls.last.request.content == b""
+
+
+# --- Run groups ---
+
+GROUP = {"id": 5, "agent_id": 2, "name": "batch", "status": "open", "budget_usd": "10.5", "metadata": {}}
+
+
+@respx.mock
+def test_list_run_groups(client):
+    route = respx.get(f"{BASE_URL}/api/v2/agents/pls/groups").mock(
+        return_value=httpx.Response(200, json={"data": [GROUP]}))
+    assert client.list_run_groups("pls") == [GROUP]
+    assert route.calls.last.request.method == "GET"
+    assert dict(route.calls.last.request.url.params) == {}
+    client.list_run_groups("pls", status="closed")
+    assert dict(route.calls.last.request.url.params) == {"status": "closed"}
+
+
+@respx.mock
+def test_create_run_group_sends_only_given_fields(client):
+    route = respx.post(f"{BASE_URL}/api/v2/agents/2/groups").mock(
+        return_value=httpx.Response(201, json={"data": GROUP}))
+    assert client.create_run_group(2) == GROUP
+    assert route.calls.last.request.method == "POST"
+    assert json.loads(route.calls.last.request.content) == {}
+    client.create_run_group(2, "batch", 10.5, {"k": "v"})
+    assert json.loads(route.calls.last.request.content) == {
+        "name": "batch", "budget_usd": 10.5, "metadata": {"k": "v"}}
+
+
+@respx.mock
+def test_create_run_group_raises_on_422(client):
+    respx.post(f"{BASE_URL}/api/v2/agents/2/groups").mock(
+        return_value=httpx.Response(422, json={"error": "budget_usd must be greater than 0"}))
+    with pytest.raises(httpx.HTTPStatusError) as exc:
+        client.create_run_group(2, budget_usd=0)
+    assert exc.value.response.status_code == 422
+
+
+@respx.mock
+def test_get_run_group(client):
+    detail = {**GROUP, "runs": {"completed": 2}, "spent_usd": "1.2000", "unpriced": 0}
+    route = respx.get(f"{BASE_URL}/api/v2/agents/2/groups/5").mock(
+        return_value=httpx.Response(200, json={"data": detail}))
+    assert client.get_run_group(2, 5) == detail
+    assert route.calls.last.request.method == "GET"
+
+
+@respx.mock
+def test_get_run_group_raises_on_404(client):
+    respx.get(f"{BASE_URL}/api/v2/agents/2/groups/9").mock(
+        return_value=httpx.Response(404, json={"error": "not found"}))
+    with pytest.raises(httpx.HTTPStatusError) as exc:
+        client.get_run_group(2, 9)
+    assert exc.value.response.status_code == 404
+
+
+@respx.mock
+def test_update_run_group_sends_only_passed_keys(client):
+    route = respx.patch(f"{BASE_URL}/api/v2/agents/2/groups/5").mock(
+        return_value=httpx.Response(200, json={"data": GROUP}))
+    assert client.update_run_group(2, 5, name="new") == GROUP
+    assert route.calls.last.request.method == "PATCH"
+    assert json.loads(route.calls.last.request.content) == {"name": "new"}
+    client.update_run_group(2, 5, budget_usd=None)
+    assert json.loads(route.calls.last.request.content) == {"budget_usd": None}
+    client.update_run_group(2, 5, name=None, metadata={"a": 1})
+    assert json.loads(route.calls.last.request.content) == {"name": None, "metadata": {"a": 1}}
+    client.update_run_group(2, 5)
+    assert json.loads(route.calls.last.request.content) == {}
+
+
+@respx.mock
+def test_list_run_group_runs(client):
+    runs = [{"id": 11, "group_id": 5, "status": "running"}]
+    route = respx.get(f"{BASE_URL}/api/v2/agents/2/groups/5/runs").mock(
+        return_value=httpx.Response(200, json={"data": runs}))
+    assert client.list_run_group_runs(2, 5) == runs
+    assert route.calls.last.request.method == "GET"
+    assert dict(route.calls.last.request.url.params) == {}
+    client.list_run_group_runs(2, 5, status="running", limit=20)
+    assert dict(route.calls.last.request.url.params) == {"status": "running", "limit": "20"}
+
+
+@respx.mock
+def test_close_run_group(client):
+    closed = {**GROUP, "status": "closed"}
+    route = respx.post(f"{BASE_URL}/api/v2/agents/2/groups/5/close").mock(
+        return_value=httpx.Response(200, json={"data": closed}))
+    assert client.close_run_group(2, 5) == closed
+    assert route.calls.last.request.method == "POST"
+    assert route.calls.last.request.content == b""
+
+
+@respx.mock
+def test_cancel_run_group(client):
+    cancelled = {**GROUP, "status": "cancelled"}
+    route = respx.post(f"{BASE_URL}/api/v2/agents/2/groups/5/cancel").mock(
+        return_value=httpx.Response(200, json={"data": cancelled}))
+    assert client.cancel_run_group(2, 5) == cancelled
     assert route.calls.last.request.method == "POST"
     assert route.calls.last.request.content == b""

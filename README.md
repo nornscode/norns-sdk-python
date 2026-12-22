@@ -263,6 +263,21 @@ client.delete_key("ci")                    # revoked by name; its next request i
 client.list_workers()                      # the workers currently connected
 ```
 
+## Run groups
+
+A run group is a set of runs under one Agent (by id or name) that are listed,
+capped and cancelled together.
+
+```python
+group = client.create_run_group("pls", name="nightly", budget_usd=25, metadata={"batch": 7})
+client.list_run_groups("pls", status="open")    # status is optional
+client.get_run_group("pls", group["id"])        # adds runs (counts by status), spent_usd, unpriced
+client.update_run_group("pls", group["id"], budget_usd=50)   # null clears name/budget_usd; leaving it out keeps it
+client.list_run_group_runs("pls", group["id"], status="running", limit=50)   # limit defaults to 100, at most 500
+client.close_run_group("pls", group["id"])      # no new runs; runs under way finish
+client.cancel_run_group("pls", group["id"])     # no new runs; runs under way are cancelled
+```
+
 ## Goals
 
 A goal is what one subagent works toward over many runs: a target, checks
