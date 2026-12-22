@@ -755,6 +755,9 @@ def test_a_conversation_key_cannot_escape_its_path_segment(respx_mock, client, k
     lambda c: c.delete_session(".."),
     lambda c: c.restore_session(".."),
     lambda c: c.delete_key(".."),
+    lambda c: c.rotate_key(".."),
+    lambda c: c.delete_creator_key(".."),
+    lambda c: c.rotate_creator_key(".."),
     lambda c: c.get_serverless_worker(".."),
     lambda c: c.update_serverless_worker("..", enabled=False),
     lambda c: c.delete_serverless_worker(".."),
@@ -1794,5 +1797,50 @@ def test_cancel_run_group(client):
     route = respx.post(f"{BASE_URL}/api/v2/agents/2/groups/5/cancel").mock(
         return_value=httpx.Response(200, json={"data": cancelled}))
     assert client.cancel_run_group(2, 5) == cancelled
+    assert route.calls.last.request.method == "POST"
+    assert route.calls.last.request.content == b""
+
+
+@respx.mock
+def test_rotate_key(client):
+    key = {"name": "my key", "scope": {"kind": "api", "agents": "all"}, "inserted_at": "t", "token": "nrn_new"}
+    route = respx.post(f"{BASE_URL}/api/v2/keys/my%20key/rotate").mock(
+        return_value=httpx.Response(200, json={"data": key}))
+    assert client.rotate_key("my key") == key
+    assert route.calls.last.request.method == "POST"
+    assert route.calls.last.request.content == b""
+
+
+@respx.mock
+def test_create_creator_key_returns_token(client):
+    key = {"name": "ci", "scope": {"kind": "api", "agents": "created"}, "inserted_at": "t", "token": "nrn_x"}
+    route = respx.post(f"{BASE_URL}/api/v2/creator_keys").mock(
+        return_value=httpx.Response(201, json={"data": key}))
+    assert client.create_creator_key("ci") == key
+    assert route.calls.last.request.method == "POST"
+    assert json.loads(route.calls.last.request.content) == {"name": "ci"}
+
+
+@respx.mock
+def test_list_creator_keys(client):
+    route = respx.get(f"{BASE_URL}/api/v2/creator_keys").mock(
+        return_value=httpx.Response(200, json={"data": [{"name": "ci"}]}))
+    assert client.list_creator_keys() == [{"name": "ci"}]
+    assert route.calls.last.request.method == "GET"
+
+
+@respx.mock
+def test_delete_creator_key_by_name_returns_none(client):
+    route = respx.delete(f"{BASE_URL}/api/v2/creator_keys/my%20key").mock(return_value=httpx.Response(204))
+    assert client.delete_creator_key("my key") is None
+    assert route.calls.last.request.method == "DELETE"
+
+
+@respx.mock
+def test_rotate_creator_key(client):
+    key = {"name": "my key", "scope": {"kind": "api", "agents": "created"}, "inserted_at": "t", "token": "nrn_new"}
+    route = respx.post(f"{BASE_URL}/api/v2/creator_keys/my%20key/rotate").mock(
+        return_value=httpx.Response(200, json={"data": key}))
+    assert client.rotate_creator_key("my key") == key
     assert route.calls.last.request.method == "POST"
     assert route.calls.last.request.content == b""
