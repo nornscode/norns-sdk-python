@@ -260,6 +260,11 @@ key["token"]                               # shown once, in this response only: 
 client.create_key("w1", {"kind": "worker", "gard_id": 3, "capabilities": ["llm", "tools"]})
 client.list_keys()                         # name, scope, inserted_at; never tokens
 client.delete_key("ci")                    # revoked by name; its next request is a 401
+client.rotate_key("ci")                    # new token, shown once; the old one stops working
+client.create_creator_key("ci")            # needs a key that mints creator keys (else 403); token shown once
+client.list_creator_keys()                 # only the keys this key minted; never tokens
+client.rotate_creator_key("ci")            # new token, shown once; its agents stay
+client.delete_creator_key("ci")            # revoked by name
 client.list_workers()                      # the workers currently connected
 ```
 

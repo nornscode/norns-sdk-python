@@ -2843,6 +2843,17 @@ class NornsClient:
         such name."""
         self._request("DELETE", f"/api/v2/keys/{_segment(name)}")
 
+    def rotate_key(self, name: str) -> dict:
+        """Rotate an existing key by name and return it: ``{"name", "scope",
+        "inserted_at", "token"}``.
+
+        The new ``token`` is returned only here, once: save it now. Like the
+        other key methods this is account-wide admin, so a creator key or a
+        key over only some agents gets a 403 (an ``httpx.HTTPStatusError``).
+        404 if there is no such name."""
+        resp = self._request("POST", f"/api/v2/keys/{_segment(name)}/rotate")
+        return resp.json()["data"]
+
     # --- end API keys ---
 
     # --- Workers ---
@@ -3092,6 +3103,44 @@ class NornsClient:
         return resp.json()["data"]
 
     # --- end Run groups ---
+
+    # --- Creator keys ---
+    # Only an API key that may mint creator keys can call these; any other key
+    # (a creator key itself included) gets a 403 (an ``httpx.HTTPStatusError``)
+    # with a ``reason``. They see only the keys the calling key minted, and
+    # address a key by name, not by id.
+
+    def create_creator_key(self, name: str) -> dict:
+        """Mint a creator key and return it: ``{"name", "scope",
+        "inserted_at", "token"}``.
+
+        The ``token`` is returned only here, once: save it now, since
+        ``list_creator_keys`` never shows it. A missing or non-string
+        ``name`` is a 422."""
+        resp = self._request("POST", "/api/v2/creator_keys", json={"name": name})
+        return resp.json()["data"]
+
+    def list_creator_keys(self) -> list[dict]:
+        """The creator keys the calling key minted: ``{"name", "scope",
+        "inserted_at"}`` each. Tokens are never included."""
+        resp = self._request("GET", "/api/v2/creator_keys")
+        return resp.json()["data"]
+
+    def delete_creator_key(self, name: str) -> None:
+        """Revoke a creator key by name. 404 if the calling key did not mint
+        it."""
+        self._request("DELETE", f"/api/v2/creator_keys/{_segment(name)}")
+
+    def rotate_creator_key(self, name: str) -> dict:
+        """Rotate a creator key by name and return it: ``{"name", "scope",
+        "inserted_at", "token"}``. The key's agents stay.
+
+        The new ``token`` is returned only here, once: save it now. 404 if
+        the calling key did not mint it."""
+        resp = self._request("POST", f"/api/v2/creator_keys/{_segment(name)}/rotate")
+        return resp.json()["data"]
+
+    # --- end Creator keys ---
 
 
 def _stream_events(
