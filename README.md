@@ -264,6 +264,8 @@ client.rotate_key("ci")                    # new token, shown once; the old one 
 client.create_creator_key("ci")            # needs a key that mints creator keys (else 403); token shown once
 client.list_creator_keys()                 # only the keys this key minted; never tokens
 client.rotate_creator_key("ci")            # new token, shown once; its agents stay
+client.get_creator_key("ci")               # the key with its spend per window
+client.set_creator_key_caps("ci", daily_usd="5")  # None removes a cap; capped by its minted daily cap (else 422)
 client.delete_creator_key("ci")            # revoked by name
 client.list_workers()                      # the workers currently connected
 ```

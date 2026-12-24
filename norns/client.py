@@ -3140,6 +3140,37 @@ class NornsClient:
         resp = self._request("POST", f"/api/v2/creator_keys/{_segment(name)}/rotate")
         return resp.json()["data"]
 
+    def get_creator_key(self, name: str) -> dict:
+        """Show a creator key by name: ``{"name", "scope", "inserted_at",
+        "spend"}``, where ``spend`` maps each window to ``{"spent_usd",
+        "resets_at"}``. The token is never included. 404 if the calling key
+        did not mint it."""
+        resp = self._request("GET", f"/api/v2/creator_keys/{_segment(name)}")
+        return resp.json()["data"]
+
+    def set_creator_key_caps(
+        self,
+        name: str,
+        *,
+        hourly_usd: str | float | None | object = _UNSET,
+        daily_usd: str | float | None | object = _UNSET,
+    ) -> dict:
+        """Cap a creator key's model spend in dollars per UTC hour and day,
+        and return the key with its ``spend`` as ``get_creator_key`` does. A
+        cap left out is unchanged; ``None`` removes it. A daily cap over the
+        daily cap the calling key was minted with is a 422. 404 if the
+        calling key did not mint it.
+
+            client.set_creator_key_caps("ci", daily_usd="5")
+        """
+        caps: dict = {}
+        if hourly_usd is not _UNSET:
+            caps["hourly_usd"] = None if hourly_usd is None else str(hourly_usd)
+        if daily_usd is not _UNSET:
+            caps["daily_usd"] = None if daily_usd is None else str(daily_usd)
+        resp = self._request("PATCH", f"/api/v2/creator_keys/{_segment(name)}", json={"spend_caps": caps})
+        return resp.json()["data"]
+
     # --- end Creator keys ---
 
 
