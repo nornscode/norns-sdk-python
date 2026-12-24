@@ -758,6 +758,8 @@ def test_a_conversation_key_cannot_escape_its_path_segment(respx_mock, client, k
     lambda c: c.rotate_key(".."),
     lambda c: c.delete_creator_key(".."),
     lambda c: c.rotate_creator_key(".."),
+    lambda c: c.get_creator_key(".."),
+    lambda c: c.set_creator_key_caps("..", daily_usd=1),
     lambda c: c.get_serverless_worker(".."),
     lambda c: c.update_serverless_worker("..", enabled=False),
     lambda c: c.delete_serverless_worker(".."),
@@ -1844,3 +1846,53 @@ def test_rotate_creator_key(client):
     assert client.rotate_creator_key("my key") == key
     assert route.calls.last.request.method == "POST"
     assert route.calls.last.request.content == b""
+
+
+@respx.mock
+def test_get_creator_key_with_spend(client):
+    key = {"name": "my key", "scope": {"kind": "api", "agents": "created"}, "inserted_at": "t",
+           "spend": {"hourly": {"spent_usd": "0.10", "resets_at": "t1"}}}
+    route = respx.get(f"{BASE_URL}/api/v2/creator_keys/my%20key").mock(
+        return_value=httpx.Response(200, json={"data": key}))
+    assert client.get_creator_key("my key") == key
+    assert route.calls.last.request.method == "GET"
+
+
+@respx.mock
+def test_get_creator_key_404_raises(client):
+    respx.get(f"{BASE_URL}/api/v2/creator_keys/nope").mock(return_value=httpx.Response(404, json={}))
+    with pytest.raises(httpx.HTTPStatusError):
+        client.get_creator_key("nope")
+
+
+@respx.mock
+def test_set_creator_key_caps_sends_only_what_was_given(client):
+    key = {"name": "my key", "spend": {}}
+    route = respx.patch(f"{BASE_URL}/api/v2/creator_keys/my%20key").mock(
+        return_value=httpx.Response(200, json={"data": key}))
+    assert client.set_creator_key_caps("my key", daily_usd=5) == key
+    assert route.calls.last.request.method == "PATCH"
+    assert json.loads(route.calls.last.request.content) == {"spend_caps": {"daily_usd": "5"}}
+
+
+@respx.mock
+def test_set_creator_key_caps_none_sends_null(client):
+    route = respx.patch(f"{BASE_URL}/api/v2/creator_keys/ci").mock(
+        return_value=httpx.Response(200, json={"data": {}}))
+    client.set_creator_key_caps("ci", hourly_usd=None, daily_usd="2.5")
+    assert json.loads(route.calls.last.request.content) == {"spend_caps": {"hourly_usd": None, "daily_usd": "2.5"}}
+
+
+@respx.mock
+def test_set_creator_key_caps_no_caps_sends_empty_object(client):
+    route = respx.patch(f"{BASE_URL}/api/v2/creator_keys/ci").mock(
+        return_value=httpx.Response(200, json={"data": {}}))
+    client.set_creator_key_caps("ci")
+    assert json.loads(route.calls.last.request.content) == {"spend_caps": {}}
+
+
+@respx.mock
+def test_set_creator_key_caps_422_raises(client):
+    respx.patch(f"{BASE_URL}/api/v2/creator_keys/ci").mock(return_value=httpx.Response(422, json={}))
+    with pytest.raises(httpx.HTTPStatusError):
+        client.set_creator_key_caps("ci", daily_usd=999)
